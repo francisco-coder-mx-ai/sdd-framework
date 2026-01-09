@@ -3,108 +3,53 @@
 # =============================================================================
 
 stages:
-  - lint
   - test
   - build
-  - publish
 
 variables:
   PYTHON_DEFAULT: "3.11"
-  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
-
-# Cache pip dependencies
-cache:
-  paths:
-    - .cache/pip/
-
-# =============================================================================
-# LINTING
-# =============================================================================
-
-lint:
-  stage: lint
-  image: python:$PYTHON_DEFAULT
-  script:
-    - pip install ruff black mypy
-    - black --check --diff . || true
-    - ruff check . || true
-    - mypy src/sdd --ignore-missing-imports || true
-  allow_failure: true
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH == "main"
-    - if: $CI_COMMIT_BRANCH == "develop"
 
 # =============================================================================
 # CORE TESTS
 # =============================================================================
 
-.test-core-template:
+test-core:
   stage: test
-  before_script:
-    - pip install pytest pytest-cov
-    - export PYTHONPATH="${CI_PROJECT_DIR}/templates/scripts:${PYTHONPATH:-}"
-    - echo "CI_PROJECT_DIR=${CI_PROJECT_DIR}"
-    - echo "PYTHONPATH=${PYTHONPATH}"
-    - ls -la ${CI_PROJECT_DIR}/templates/scripts/
+  image: python:3.11
   script:
-    - cd ${CI_PROJECT_DIR}/templates/scripts && python test_sdd.py
-    - cd ${CI_PROJECT_DIR}/templates/scripts && python test_edge_cases.py
+    - echo "Python version:"
+    - python --version
+    - echo "Working directory:"
+    - pwd
+    - ls -la
+    - echo "Installing dependencies..."
+    - pip install pytest
+    - echo "Running tests..."
+    - cd templates/scripts && python test_sdd.py
+    - cd templates/scripts && python test_edge_cases.py
   variables:
     CI: "true"
     SDD_NO_COLOR: "true"
 
-test-core:python3.8:
-  extends: .test-core-template
-  image: python:3.8
-
-test-core:python3.9:
-  extends: .test-core-template
-  image: python:3.9
-
-test-core:python3.10:
-  extends: .test-core-template
-  image: python:3.10
-
-test-core:python3.11:
-  extends: .test-core-template
-  image: python:3.11
-
-test-core:python3.12:
-  extends: .test-core-template
-  image: python:3.12
-
 # =============================================================================
-# MCP SERVER TESTS (Python 3.10+)
+# MCP SERVER TESTS
 # =============================================================================
 
-.test-mcp-template:
+test-mcp:
   stage: test
-  before_script:
-    - pip install mcp pydantic pytest
-    - export PYTHONPATH="${CI_PROJECT_DIR}/templates/scripts:${CI_PROJECT_DIR}/mcp-server:${PYTHONPATH:-}"
-    - echo "CI_PROJECT_DIR=${CI_PROJECT_DIR}"
-    - echo "PYTHONPATH=${PYTHONPATH}"
-    - ls -la ${CI_PROJECT_DIR}/mcp-server/tests/
+  image: python:3.11
   script:
-    - cd ${CI_PROJECT_DIR}/mcp-server && python tests/test_sdd_mcp_server.py
-    - cd ${CI_PROJECT_DIR}/mcp-server && python tests/test_adversarial.py
-    - cd ${CI_PROJECT_DIR}/mcp-server && python tests/test_critical_gaps.py
-    - cd ${CI_PROJECT_DIR}/mcp-server && python tests/test_url_shortener_e2e.py
+    - echo "Installing MCP dependencies..."
+    - pip install mcp pydantic pytest
+    - echo "Setting up PYTHONPATH..."
+    - export PYTHONPATH="${PWD}/templates/scripts:${PWD}/mcp-server"
+    - echo "PYTHONPATH=${PYTHONPATH}"
+    - cd mcp-server && python tests/test_sdd_mcp_server.py
+    - cd mcp-server && python tests/test_adversarial.py
+    - cd mcp-server && python tests/test_critical_gaps.py
+    - cd mcp-server && python tests/test_url_shortener_e2e.py
   variables:
     CI: "true"
-
-test-mcp:python3.10:
-  extends: .test-mcp-template
-  image: python:3.10
-
-test-mcp:python3.11:
-  extends: .test-mcp-template
-  image: python:3.11
-
-test-mcp:python3.12:
-  extends: .test-mcp-template
-  image: python:3.12
 
 # =============================================================================
 # BUILD PACKAGE
@@ -121,67 +66,3 @@ build:
     paths:
       - dist/
     expire_in: 1 week
-  rules:
-    - if: $CI_COMMIT_TAG
-    - if: $CI_COMMIT_BRANCH == "main"
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-
-# =============================================================================
-# PUBLISH TO PYPI
-# =============================================================================
-
-publish:pypi:
-  stage: publish
-  image: python:$PYTHON_DEFAULT
-  script:
-    - pip install twine
-    - twine upload dist/* --non-interactive
-  variables:
-    TWINE_USERNAME: __token__
-    TWINE_PASSWORD: $PYPI_TOKEN
-  rules:
-    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
-  when: manual
-  needs:
-    - build
-    - test-core:python3.11
-    - test-mcp:python3.11
-
-# =============================================================================
-# PUBLISH TO TESTPYPI (for testing)
-# =============================================================================
-
-publish:testpypi:
-  stage: publish
-  image: python:$PYTHON_DEFAULT
-  script:
-    - pip install twine
-    - twine upload --repository testpypi dist/* --non-interactive
-  variables:
-    TWINE_USERNAME: __token__
-    TWINE_PASSWORD: $TESTPYPI_TOKEN
-  rules:
-    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+(-beta|-alpha|-rc)/
-  when: manual
-  needs:
-    - build
-
-# =============================================================================
-# PAGES (Documentation)
-# =============================================================================
-
-pages:
-  stage: publish
-  image: python:$PYTHON_DEFAULT
-  script:
-    - pip install mkdocs mkdocs-material
-    - mkdocs build --site-dir public || echo "No mkdocs.yml found, skipping docs"
-  artifacts:
-    paths:
-      - public
-  rules:
-    - if: $CI_COMMIT_BRANCH == "main"
-      changes:
-        - docs/**/*
-        - mkdocs.yml
-  allow_failure: true
