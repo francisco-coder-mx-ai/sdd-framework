@@ -1,6 +1,9 @@
-# SDD Framework - Spec-Driven Development with Claude Code
+# SDD Framework
 
-A fully automated framework for Spec-Driven Development that integrates with Claude Code.
+> **Spec-Driven Development** - A methodology and toolset for AI-assisted software development where specifications are the source of truth.
+
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/python-3.8+-green.svg)](https://python.org)
 
 ## What is Spec-Driven Development?
 
@@ -14,251 +17,371 @@ SDD:          Spec → Tests → Code → Validate (order)
 2. NO implementation without TESTS
 3. NO merge without VALIDATION
 
+## Key Features
+
+| Feature | Description |
+|---------|-------------|
+| **Spec Templates** | Consistent markdown templates for APIs, models, and features |
+| **Spec Linting** | 15 rules for validating spec quality, structure, and consistency |
+| **Dependency Graph** | Visualizes relationships between specs (ASCII, HTML, Mermaid) |
+| **Impact Analysis** | Shows cascade effects when changing a spec |
+| **Wave Execution** | Optimal parallel execution ordering using topological sort |
+| **Task Decomposition** | Breaks specs into parallelizable implementation tasks |
+| **Coverage Tracking** | Maps requirements to tests and implementation |
+| **Metrics & Logging** | Execution tracking and reporting |
+
 ## Quick Start
 
-### 1. Create a New Project
-
 ```bash
-# Clone or download the framework
+# Clone the framework
+git clone https://gitlab.com/fprez/sdd-framework.git
 cd sdd-framework
 
-# Bootstrap a new project
-./bootstrap.sh my-api --type typescript --with-example
+# Copy to your project
+cp templates/scripts/sdd.py /path/to/your/project/
+cp -r templates/specs /path/to/your/project/
+cp templates/CLAUDE.md /path/to/your/project/
 
-# Enter project
-cd my-api
+# Initialize SDD in your project
+cd /path/to/your/project
+python3 sdd.py init
 
-# Install dependencies
-npm install
-```
+# Create a new spec
+python3 sdd.py new-spec api users
 
-### 2. Write a Spec
+# Validate all specs
+python3 sdd.py lint-all
 
-```bash
-# Create new spec from template
-python sdd.py new-spec model user
-python sdd.py new-spec api users
-python sdd.py new-spec feature authentication
-```
+# View dependency graph
+python3 sdd.py deps
 
-Edit the generated spec in `specs/models/user.md`
-
-### 3. Generate Tests (with Claude Code)
-
-```bash
-# Generate test prompt
-python sdd.py generate-tests specs/models/user.md
-
-# Then run with Claude Code
-claude "Read .sdd/prompts/generate-tests.md and execute"
-```
-
-### 4. Generate Implementation (with Claude Code)
-
-```bash
-# Generate implementation prompt
-python sdd.py generate-impl specs/models/user.md
-
-# Then run with Claude Code
-claude "Read .sdd/prompts/generate-impl.md and execute"
-```
-
-### 5. Validate
-
-```bash
-# Run tests
-npm test
-
-# Full SDD validation
-python sdd.py full-check
+# Generate task breakdown
+python3 sdd.py decompose specs/api/users.md
 ```
 
 ## Project Structure
 
 ```
-my-project/
-├── CLAUDE.md              # Claude Code instructions (READ THIS)
-├── sdd.config.json        # SDD configuration
-├── sdd.py                 # Automation script
-├── specs/                 # All specifications
-│   ├── OVERVIEW.md        # Project overview
-│   ├── models/            # Data model specs
-│   ├── api/               # API endpoint specs
-│   ├── features/          # Feature specs
-│   └── _templates/        # Spec templates
-├── tests/                 # Generated tests
-│   ├── unit/
-│   ├── integration/
-│   └── e2e/
-├── src/                   # Generated implementation
-│   ├── models/
-│   ├── services/
-│   └── api/
-└── .sdd/                  # SDD working directory
-    ├── prompts/           # Generated prompts for Claude
-    └── reports/           # Validation reports
+your-project/
+├── sdd.py                  # Main SDD automation script
+├── CLAUDE.md               # AI assistant instructions
+├── specs/
+│   ├── OVERVIEW.md         # Project overview spec
+│   ├── api/                # API endpoint specs
+│   ├── models/             # Data model specs
+│   ├── features/           # Feature/business logic specs
+│   ├── tasks/              # Task breakdown files
+│   └── _templates/         # Spec templates
+└── .sdd/
+    ├── state.json          # Execution state
+    ├── metrics.json        # Performance metrics
+    ├── logs/               # Execution logs
+    └── reports/            # Generated reports (HTML graphs, coverage)
 ```
 
-## Commands
+## Commands Reference
+
+### Spec Management
 
 | Command | Description |
 |---------|-------------|
-| `python sdd.py new-spec <type> <name>` | Create spec from template |
-| `python sdd.py validate-spec <path>` | Validate single spec |
-| `python sdd.py validate-all` | Validate all specs |
-| `python sdd.py generate-tests <spec>` | Generate test prompt |
-| `python sdd.py generate-impl <spec>` | Generate implementation prompt |
-| `python sdd.py coverage` | Show spec coverage report |
-| `python sdd.py full-check` | Full project validation |
+| `init` | Initialize SDD in current directory |
+| `new-spec <type> <name>` | Create spec from template (api/model/feature) |
+| `validate <spec>` | Validate a single spec structure |
+| `validate-all` | Validate all specs |
 
-## Spec Templates
+### Spec Linting
 
-### Model Spec (`specs/models/`)
-- Schema definition with types
-- Validation rules
-- State transitions
-- Examples
+| Command | Description |
+|---------|-------------|
+| `lint <spec>` | Lint a single spec for quality issues |
+| `lint-all` | Lint all specs with summary report |
+| `lint-all --verbose` | Show all issues for all specs |
 
-### API Spec (`specs/api/`)
-- Endpoints with HTTP methods
-- Request/response schemas
-- Error codes
-- Rate limiting
+### Dependency Analysis
 
-### Feature Spec (`specs/features/`)
-- User stories
-- Business rules
-- Edge cases
-- Acceptance criteria
+| Command | Description |
+|---------|-------------|
+| `deps` | Show ASCII dependency graph |
+| `deps --html` | Generate interactive HTML visualization |
+| `deps --mermaid` | Output Mermaid diagram syntax |
+| `deps --json` | Output JSON for programmatic use |
+| `impact <spec>` | Analyze impact of changing a spec |
+| `waves` | Show optimal execution order by waves |
 
-## Workflow with Claude Code
+### Code Generation
 
-### Automatic Mode
+| Command | Description |
+|---------|-------------|
+| `decompose <spec>` | Generate task breakdown file |
+| `auto-execute <spec>` | Full automatic implementation |
+| `auto-execute <spec> --dry-run` | Preview without generating |
+| `generate-tests <spec>` | Generate test prompt |
+| `generate-impl <spec>` | Generate implementation prompt |
 
-Just tell Claude Code what you want to build:
+### Validation & Coverage
 
+| Command | Description |
+|---------|-------------|
+| `coverage` | Show spec-to-code coverage |
+| `full-check` | Full project validation |
+| `status` | Show project status |
+| `history` | Show execution history |
+
+## Spec Linting
+
+The linter checks specs against 15 quality rules:
+
+| Rule | Category | Description |
+|------|----------|-------------|
+| SPEC-001 | Structure | Missing required sections |
+| SPEC-002 | Structure | Empty sections |
+| SPEC-003 | Language | Ambiguous words (might, could, maybe) |
+| SPEC-004 | Requirements | Requirements without IDs |
+| SPEC-005 | Completion | Missing acceptance criteria |
+| SPEC-006 | References | Broken spec references |
+| SPEC-007 | Examples | Missing examples section |
+| SPEC-008 | Metadata | Invalid version format |
+| SPEC-009 | Tables | Empty or malformed tables |
+| SPEC-010 | Requirements | Duplicate requirement IDs |
+| SPEC-011 | Traceability | Acceptance criteria without REQ refs |
+| SPEC-012 | Edge Cases | Missing edge case documentation |
+| SPEC-013 | Errors | Missing error handling docs |
+| SPEC-014 | Metadata | Outdated changelog |
+| SPEC-015 | Consistency | Inconsistent terminology |
+
+Example output:
 ```
-"I want to add a feature for user registration"
+============================================================
+SPEC LINT REPORT
+============================================================
+
+Spec: specs/api/users.md
+Score: 84/100
+Status: ✅ PASSED
+
+Issues (2):
+├── SPEC-003: warning - Line 45: Ambiguous word 'should'
+└── SPEC-012: info - Consider documenting edge cases
+
+Suggestions:
+└── Add ## Edge Cases section
 ```
 
-Claude will:
-1. Check if spec exists
-2. Create spec if needed (ask for approval)
-3. Generate tests from spec
-4. Generate implementation
-5. Run validation
+## Dependency Graph
 
-### Manual Mode
-
-Control each step:
+Analyze and visualize spec relationships:
 
 ```bash
-# 1. Create spec manually
-vim specs/features/registration.md
-
-# 2. Validate spec
-python sdd.py validate-spec specs/features/registration.md
-
-# 3. Generate tests
-python sdd.py generate-tests specs/features/registration.md
-claude "Execute .sdd/prompts/generate-tests.md"
-
-# 4. Generate implementation
-python sdd.py generate-impl specs/features/registration.md
-claude "Execute .sdd/prompts/generate-impl.md"
-
-# 5. Validate
-npm test
-python sdd.py full-check
+# ASCII visualization (default)
+python3 sdd.py deps
 ```
+```
+┌─ API SPECS ─────────────────────
+│
+├── users
+│   ├─ Requirements: 6
+│   ├─ Depends on: 1 specs
+│   │   → user (model)
+│   └─ Referenced by: 2 specs
+
+EXECUTION ORDER (by wave):
+  Wave 1: user, config
+  Wave 2: users, auth
+  Wave 3: api-gateway
+```
+
+```bash
+# Interactive HTML with Mermaid diagrams
+python3 sdd.py deps --html
+# Saves to: .sdd/reports/dependency-graph.html
+```
+
+## Impact Analysis
+
+Understand the ripple effects before changing a spec:
+
+```bash
+python3 sdd.py impact specs/models/user.md
+```
+```
+============================================================
+IMPACT ANALYSIS
+============================================================
+
+Spec: user.md
+Risk Level: HIGH
+Total Affected: 5 specs
+
+Direct Dependents:
+├── users.md (API)
+└── authentication.md (feature)
+
+All Affected (cascade):
+├── users.md
+├── authentication.md
+├── registration.md
+├── admin-api.md
+└── user-service.md
+
+⚠️  HIGH RISK: Many specs depend on this
+```
+
+## Wave-Based Execution
+
+Get optimal parallel execution order:
+
+```bash
+python3 sdd.py waves
+```
+```
+============================================================
+EXECUTION WAVES
+============================================================
+
+Total Specs: 8
+Total Waves: 3
+Max Parallelism: 4 specs
+
+Wave 1 (4 parallel):
+  • user-model
+  • config
+  • errors
+  • constants
+
+Wave 2 (3 parallel):
+  • user-service
+  • auth-service
+  • logger
+
+Wave 3 (1 serial):
+  • api-gateway
+
+✓ No circular dependencies
+```
+
+## Spec Format
+
+Every spec follows this structure:
+
+```markdown
+# [Name] Specification
+
+> Spec ID: `TYPE-001`
+> Version: 1.0.0
+> Status: Draft | Approved | Implemented
+
+## Overview
+Brief description of what this spec defines.
+
+## Requirements
+| ID | Requirement | Priority |
+|----|-------------|----------|
+| REQ-001 | Description | Must/Should/Could |
+
+## Schema/Interface
+Data structures with types.
+
+## Behavior
+Expected behavior for normal and edge cases.
+
+## Error Handling
+How errors are handled.
+
+## Examples
+Concrete input/output examples.
+
+## Acceptance Criteria
+- [ ] REQ-001: Checklist item
+- [ ] REQ-002: Another item
+
+## Changelog
+| Version | Date | Changes |
+|---------|------|---------|
+| 1.0.0 | 2025-01-09 | Initial |
+```
+
+## Integration with Claude Code
+
+The `CLAUDE.md` file instructs AI assistants to:
+
+1. **Check specs first** - Verifies spec exists before implementing
+2. **Generate tests first** - Creates tests before code (TDD)
+3. **Follow specs exactly** - Implementation matches spec precisely
+4. **Add traceability** - Links code to requirements
+5. **Run validation** - Full check before completion
+
+## Workflow Example
+
+```bash
+# 1. Create spec
+python3 sdd.py new-spec api orders
+
+# 2. Edit with your requirements
+vim specs/api/orders.md
+
+# 3. Lint the spec
+python3 sdd.py lint specs/api/orders.md
+
+# 4. Check impact
+python3 sdd.py impact specs/api/orders.md
+
+# 5. Check execution order
+python3 sdd.py waves
+
+# 6. Generate tasks for parallel execution
+python3 sdd.py decompose specs/api/orders.md
+
+# 7. Auto-execute with Claude Code
+python3 sdd.py auto-execute specs/api/orders.md
+
+# 8. Verify coverage
+python3 sdd.py coverage
+```
+
+## Documentation
+
+- [Quick Start Guide](QUICK_START.md) - Get started in 5 minutes
+- [User Manual](USER_MANUAL.md) - Complete documentation
+- [Spec Templates](templates/specs/_templates/) - Template reference
 
 ## Configuration
 
-Edit `sdd.config.json`:
+Create `sdd.config.json` in your project:
 
 ```json
 {
   "validation": {
-    "requireSpecForCode": true,    // Block code without specs
-    "requireTestsBeforeImpl": true, // Tests must exist first
-    "coverageThreshold": 80,        // Minimum test coverage
-    "strictMode": true              // Strict validation
+    "requireSpecForCode": true,
+    "requireTestsBeforeImpl": true,
+    "coverageThreshold": 80,
+    "strictMode": true
+  },
+  "linting": {
+    "errorOnWarning": false,
+    "minScore": 70
   }
 }
 ```
 
-## Traceability
+## Contributing
 
-All generated code includes traceability comments:
-
-```typescript
-/**
- * @spec specs/models/user.md
- * @requirement REQ-001: User must have valid email
- */
-describe('User email validation', () => {
-  // tests
-});
-```
-
-```typescript
-/**
- * @implements specs/models/user.md
- */
-export class User {
-  // implementation
-}
-```
-
-## Error Recovery
-
-If something goes wrong:
-
-1. **Tests fail after implementation**
-   - Re-read the spec
-   - Fix implementation (NOT tests)
-   - Run validation again
-
-2. **Spec is ambiguous**
-   - Stop implementation
-   - Update spec with clarification
-   - Continue
-
-3. **Coverage drops**
-   - Check which requirements lack tests
-   - Add missing tests
-   - Run validation
-
-## Best Practices
-
-1. **Write specs first** - Always start with a spec
-2. **Keep specs small** - One concept per spec
-3. **Use examples** - Concrete examples prevent ambiguity
-4. **Review specs** - Get approval before implementation
-5. **Don't skip validation** - Run full-check before merge
-
-## Integration with CI/CD
-
-Add to your CI pipeline:
-
-```yaml
-# .github/workflows/sdd.yml
-name: SDD Validation
-
-on: [push, pull_request]
-
-jobs:
-  validate:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v3
-      - uses: actions/setup-node@v3
-      - run: npm install
-      - run: python sdd.py validate-all
-      - run: npm test
-      - run: python sdd.py full-check
-```
+1. Fork the repository
+2. Create a feature branch
+3. Write specs for new features (SDD applies here too!)
+4. Submit a pull request
 
 ## License
 
-MIT
+MIT License
+
+## Changelog
+
+| Version | Date | Changes |
+|---------|------|---------|
+| 1.1.0 | 2025-01-09 | Added spec linting (15 rules), dependency graph, impact analysis, wave execution |
+| 1.0.0 | 2025-01-09 | Initial release with task decomposition, auto-execute, coverage tracking |
+
+---
+
+**Remember: The spec is the source of truth. When in doubt, read the spec.**

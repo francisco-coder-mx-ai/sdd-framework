@@ -868,6 +868,467 @@ class SpecLinter:
         return "\n".join(lines)
 
 
+# =============================================================================
+# DEPENDENCY GRAPH ENGINE
+# =============================================================================
+
+@dataclass
+class SpecNode:
+    """A node in the dependency graph representing a spec file."""
+    path: str
+    name: str
+    spec_type: str  # model, api, feature, tasks
+    requirements: List[str]  # REQ-XXX IDs defined in this spec
+    references: List[str]  # paths to other specs this one references
+    referenced_by: List[str]  # paths of specs that reference this one
+    models_used: List[str]  # model names referenced (e.g., "User", "ShortUrl")
+    services_used: List[str]  # service names referenced
+
+    def to_dict(self) -> Dict:
+        return asdict(self)
+
+
+@dataclass
+class DependencyEdge:
+    """An edge in the dependency graph."""
+    from_spec: str
+    to_spec: str
+    edge_type: str  # "references", "uses_model", "uses_service", "implements"
+    strength: int  # 1-3, higher = stronger dependency
+
+
+class DependencyGraph:
+    """
+    Analyzes spec dependencies and builds an execution graph.
+
+    Features:
+    - Parse cross-references between specs
+    - Detect model/service dependencies
+    - Build optimal wave ordering
+    - Detect circular dependencies
+    - Generate impact analysis
+    - Visualize as ASCII or HTML
+    """
+
+    def __init__(self, specs_dir: Path):
+        self.specs_dir = specs_dir
+        self.nodes: Dict[str, SpecNode] = {}
+        self.edges: List[DependencyEdge] = []
+        self._build_graph()
+
+    def _build_graph(self):
+        """Scan all specs and build the dependency graph."""
+        # First pass: create nodes
+        for spec_file in self.specs_dir.rglob("*.md"):
+            if "_templates" in str(spec_file):
+                continue
+            self._add_node(spec_file)
+
+        # Second pass: find dependencies
+        for path, node in self.nodes.items():
+            self._find_dependencies(node)
+
+    def _add_node(self, spec_file: Path):
+        """Create a node for a spec file."""
+        try:
+            content = spec_file.read_text()
+        except Exception:
+            return
+
+        path = str(spec_file)
+        name = spec_file.stem
+        spec_type = self._detect_spec_type(path)
+
+        # Extract requirements defined in this spec
+        requirements = re.findall(r"REQ-(\d+)", content)
+        requirements = [f"REQ-{r}" for r in set(requirements)]
+
+        # Extract cross-references to other specs
+        references = re.findall(r"specs/[\w/-]+\.md", content)
+        references = list(set(references))
+
+        # Extract model names (from interface/type definitions or references)
+        model_pattern = r"(?:interface|type)\s+(\w+)|(\w+)(?:Model|Entity|Schema)"
+        model_matches = re.findall(model_pattern, content)
+        models_used = list(set([m[0] or m[1] for m in model_matches if m[0] or m[1]]))
+
+        # Extract service references
+        service_pattern = r"(\w+)(?:Service|Handler|Controller|Manager)"
+        services_used = list(set(re.findall(service_pattern, content)))
+
+        self.nodes[path] = SpecNode(
+            path=path,
+            name=name,
+            spec_type=spec_type,
+            requirements=requirements,
+            references=references,
+            referenced_by=[],
+            models_used=models_used,
+            services_used=services_used
+        )
+
+    def _detect_spec_type(self, path: str) -> str:
+        """Detect spec type from path."""
+        path_lower = path.lower()
+        if "/models/" in path_lower:
+            return "model"
+        elif "/api/" in path_lower:
+            return "api"
+        elif "/features/" in path_lower:
+            return "feature"
+        elif "/tasks/" in path_lower:
+            return "tasks"
+        return "other"
+
+    def _find_dependencies(self, node: SpecNode):
+        """Find all dependencies for a node."""
+        # Direct references
+        for ref in node.references:
+            ref_path = str(self.specs_dir.parent / ref)
+            if ref_path in self.nodes:
+                self.edges.append(DependencyEdge(
+                    from_spec=node.path,
+                    to_spec=ref_path,
+                    edge_type="references",
+                    strength=3
+                ))
+                self.nodes[ref_path].referenced_by.append(node.path)
+
+        # Model dependencies (APIs/features depend on models)
+        if node.spec_type in ["api", "feature"]:
+            for model_node in self.nodes.values():
+                if model_node.spec_type == "model":
+                    # Check if this spec uses models defined in model_node
+                    for model in node.models_used:
+                        if model.lower() in model_node.name.lower():
+                            self.edges.append(DependencyEdge(
+                                from_spec=node.path,
+                                to_spec=model_node.path,
+                                edge_type="uses_model",
+                                strength=2
+                            ))
+                            break
+
+    def get_dependencies(self, spec_path: str) -> List[str]:
+        """Get all specs that a given spec depends on."""
+        deps = set()
+        for edge in self.edges:
+            if edge.from_spec == spec_path:
+                deps.add(edge.to_spec)
+        return list(deps)
+
+    def get_dependents(self, spec_path: str) -> List[str]:
+        """Get all specs that depend on a given spec (impact analysis)."""
+        deps = set()
+        for edge in self.edges:
+            if edge.to_spec == spec_path:
+                deps.add(edge.from_spec)
+        return list(deps)
+
+    def get_impact_analysis(self, spec_path: str) -> Dict:
+        """
+        Analyze the impact of changing a spec.
+        Returns all specs that would need to be updated.
+        """
+        direct_dependents = self.get_dependents(spec_path)
+
+        # Recursively find all affected specs
+        all_affected = set(direct_dependents)
+        to_process = list(direct_dependents)
+
+        while to_process:
+            current = to_process.pop(0)
+            dependents = self.get_dependents(current)
+            for dep in dependents:
+                if dep not in all_affected:
+                    all_affected.add(dep)
+                    to_process.append(dep)
+
+        return {
+            "spec": spec_path,
+            "direct_dependents": direct_dependents,
+            "all_affected": list(all_affected),
+            "total_impact": len(all_affected),
+            "risk_level": "high" if len(all_affected) > 5 else "medium" if len(all_affected) > 2 else "low"
+        }
+
+    def detect_circular_dependencies(self) -> List[List[str]]:
+        """Detect circular dependencies in the graph."""
+        cycles = []
+        visited = set()
+        rec_stack = set()
+
+        def dfs(node: str, path: List[str]) -> bool:
+            visited.add(node)
+            rec_stack.add(node)
+            path.append(node)
+
+            for edge in self.edges:
+                if edge.from_spec == node:
+                    neighbor = edge.to_spec
+                    if neighbor not in visited:
+                        if dfs(neighbor, path.copy()):
+                            return True
+                    elif neighbor in rec_stack:
+                        # Found cycle
+                        cycle_start = path.index(neighbor)
+                        cycle = path[cycle_start:] + [neighbor]
+                        cycles.append(cycle)
+
+            rec_stack.remove(node)
+            return False
+
+        for node in self.nodes:
+            if node not in visited:
+                dfs(node, [])
+
+        return cycles
+
+    def get_execution_order(self) -> List[List[str]]:
+        """
+        Calculate optimal execution order (waves) based on dependencies.
+        Returns list of waves, each wave contains specs that can run in parallel.
+        """
+        # Build adjacency list
+        in_degree = {path: 0 for path in self.nodes}
+        adj = {path: [] for path in self.nodes}
+
+        for edge in self.edges:
+            if edge.from_spec in adj and edge.to_spec in in_degree:
+                adj[edge.to_spec].append(edge.from_spec)
+                in_degree[edge.from_spec] += 1
+
+        # Kahn's algorithm for topological sort with waves
+        waves = []
+        remaining = set(self.nodes.keys())
+
+        while remaining:
+            # Find all nodes with no unprocessed dependencies
+            wave = [n for n in remaining if in_degree[n] == 0]
+
+            if not wave:
+                # Circular dependency - break by taking any remaining
+                wave = [next(iter(remaining))]
+
+            waves.append(wave)
+
+            # Remove processed nodes and update in-degrees
+            for node in wave:
+                remaining.remove(node)
+                for dependent in adj[node]:
+                    if dependent in remaining:
+                        in_degree[dependent] -= 1
+
+        return waves
+
+    def to_ascii(self) -> str:
+        """Generate ASCII visualization of the dependency graph."""
+        lines = [
+            "=" * 60,
+            "SPEC DEPENDENCY GRAPH",
+            "=" * 60,
+            ""
+        ]
+
+        # Group by type
+        by_type = {}
+        for path, node in self.nodes.items():
+            if node.spec_type not in by_type:
+                by_type[node.spec_type] = []
+            by_type[node.spec_type].append(node)
+
+        for spec_type, nodes in sorted(by_type.items()):
+            lines.append(f"┌─ {spec_type.upper()} SPECS ─────────────────────")
+            for node in nodes:
+                deps = self.get_dependencies(node.path)
+                dep_count = len(deps)
+                refs = len(node.referenced_by)
+
+                lines.append(f"│")
+                lines.append(f"├── {node.name}")
+                lines.append(f"│   ├─ Requirements: {len(node.requirements)}")
+                lines.append(f"│   ├─ Depends on: {dep_count} specs")
+                lines.append(f"│   └─ Referenced by: {refs} specs")
+
+                if deps:
+                    for dep in deps[:3]:
+                        dep_name = Path(dep).stem
+                        lines.append(f"│       → {dep_name}")
+                    if len(deps) > 3:
+                        lines.append(f"│       ... and {len(deps) - 3} more")
+
+            lines.append("└" + "─" * 40)
+            lines.append("")
+
+        # Execution order
+        waves = self.get_execution_order()
+        lines.append("EXECUTION ORDER (by wave):")
+        lines.append("-" * 40)
+        for i, wave in enumerate(waves, 1):
+            wave_names = [Path(p).stem for p in wave]
+            lines.append(f"  Wave {i}: {', '.join(wave_names)}")
+        lines.append("")
+
+        # Circular dependencies
+        cycles = self.detect_circular_dependencies()
+        if cycles:
+            lines.append("⚠ CIRCULAR DEPENDENCIES DETECTED:")
+            for cycle in cycles[:3]:
+                cycle_names = [Path(p).stem for p in cycle]
+                lines.append(f"  {' → '.join(cycle_names)}")
+        else:
+            lines.append("✓ No circular dependencies")
+
+        lines.append("")
+        lines.append("=" * 60)
+        return "\n".join(lines)
+
+    def to_mermaid(self) -> str:
+        """Generate Mermaid diagram syntax for the graph."""
+        lines = ["graph TD"]
+
+        # Add nodes with styling
+        for path, node in self.nodes.items():
+            node_id = node.name.replace("-", "_")
+            style = {
+                "model": "([{}])",
+                "api": "[/{}\\]",
+                "feature": "{{{}}}",
+                "tasks": "[[{}]]",
+                "other": "[{}]"
+            }.get(node.spec_type, "[{}]")
+
+            lines.append(f"    {node_id}{style.format(node.name)}")
+
+        lines.append("")
+
+        # Add edges
+        for edge in self.edges:
+            from_id = Path(edge.from_spec).stem.replace("-", "_")
+            to_id = Path(edge.to_spec).stem.replace("-", "_")
+            arrow = {
+                "references": "-->",
+                "uses_model": "-.->",
+                "uses_service": "==>",
+                "implements": "-->"
+            }.get(edge.edge_type, "-->")
+
+            lines.append(f"    {from_id} {arrow} {to_id}")
+
+        return "\n".join(lines)
+
+    def to_html(self) -> str:
+        """Generate HTML visualization with interactive graph."""
+        mermaid = self.to_mermaid()
+        waves = self.get_execution_order()
+        cycles = self.detect_circular_dependencies()
+
+        html = f"""<!DOCTYPE html>
+<html>
+<head>
+    <title>Spec Dependency Graph</title>
+    <script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+    <style>
+        body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 20px; background: #1a1a2e; color: #eee; }}
+        h1, h2 {{ color: #00d9ff; }}
+        .container {{ max-width: 1200px; margin: 0 auto; }}
+        .graph-container {{ background: #16213e; padding: 20px; border-radius: 8px; margin: 20px 0; }}
+        .mermaid {{ background: white; padding: 20px; border-radius: 8px; }}
+        .stats {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; margin: 20px 0; }}
+        .stat-card {{ background: #16213e; padding: 20px; border-radius: 8px; text-align: center; }}
+        .stat-value {{ font-size: 2em; font-weight: bold; color: #00d9ff; }}
+        .stat-label {{ color: #888; }}
+        .wave {{ background: #16213e; padding: 15px; border-radius: 8px; margin: 10px 0; }}
+        .wave-header {{ color: #00d9ff; font-weight: bold; }}
+        .spec-list {{ display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }}
+        .spec-tag {{ background: #0f3460; padding: 5px 15px; border-radius: 20px; font-size: 0.9em; }}
+        .warning {{ background: #ff6b6b22; border-left: 4px solid #ff6b6b; padding: 15px; margin: 20px 0; }}
+        .success {{ background: #51cf6622; border-left: 4px solid #51cf66; padding: 15px; margin: 20px 0; }}
+        table {{ width: 100%; border-collapse: collapse; margin: 20px 0; }}
+        th, td {{ padding: 12px; text-align: left; border-bottom: 1px solid #333; }}
+        th {{ background: #16213e; color: #00d9ff; }}
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>📊 Spec Dependency Graph</h1>
+
+        <div class="stats">
+            <div class="stat-card">
+                <div class="stat-value">{len(self.nodes)}</div>
+                <div class="stat-label">Total Specs</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-value">{len(self.edges)}</div>
+                <div class="stat-label">Dependencies</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-value">{len(waves)}</div>
+                <div class="stat-label">Execution Waves</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-value">{len(cycles)}</div>
+                <div class="stat-label">Circular Deps</div>
+            </div>
+        </div>
+
+        <h2>Dependency Diagram</h2>
+        <div class="graph-container">
+            <div class="mermaid">
+{mermaid}
+            </div>
+        </div>
+
+        <h2>Execution Order</h2>
+        {"".join(f'''
+        <div class="wave">
+            <div class="wave-header">Wave {i+1}</div>
+            <div class="spec-list">
+                {"".join(f'<span class="spec-tag">{Path(p).stem}</span>' for p in wave)}
+            </div>
+        </div>
+        ''' for i, wave in enumerate(waves))}
+
+        {"<div class='warning'><strong>⚠ Circular Dependencies Detected</strong><br>" +
+         "<br>".join(" → ".join(Path(p).stem for p in c) for c in cycles[:3]) +
+         "</div>" if cycles else "<div class='success'>✓ No circular dependencies detected</div>"}
+
+        <h2>Spec Details</h2>
+        <table>
+            <tr>
+                <th>Spec</th>
+                <th>Type</th>
+                <th>Requirements</th>
+                <th>Dependencies</th>
+                <th>Dependents</th>
+            </tr>
+            {"".join(f'''
+            <tr>
+                <td>{node.name}</td>
+                <td>{node.spec_type}</td>
+                <td>{len(node.requirements)}</td>
+                <td>{len(self.get_dependencies(node.path))}</td>
+                <td>{len(node.referenced_by)}</td>
+            </tr>
+            ''' for node in self.nodes.values())}
+        </table>
+    </div>
+
+    <script>
+        mermaid.initialize({{ startOnLoad: true, theme: 'default' }});
+    </script>
+</body>
+</html>"""
+        return html
+
+    def save_html(self, output_path: Path) -> str:
+        """Save HTML visualization to file."""
+        html = self.to_html()
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(html)
+        return str(output_path)
+
+
 class SDDFramework:
     """Main SDD automation framework."""
 
@@ -2670,6 +3131,21 @@ def main():
     lint_all_parser.add_argument("--json", action="store_true", help="Output as JSON")
     lint_all_parser.add_argument("--min-score", type=int, default=0, help="Minimum passing score (0-100)")
 
+    # deps command - show dependency graph
+    deps_parser = subparsers.add_parser("deps", help="Show spec dependency graph")
+    deps_parser.add_argument("--html", action="store_true", help="Generate HTML visualization")
+    deps_parser.add_argument("--json", action="store_true", help="Output as JSON")
+    deps_parser.add_argument("--mermaid", action="store_true", help="Output Mermaid diagram syntax")
+
+    # impact command - analyze impact of changing a spec
+    impact_parser = subparsers.add_parser("impact", help="Analyze impact of changing a spec")
+    impact_parser.add_argument("spec", help="Path to spec file to analyze")
+    impact_parser.add_argument("--json", action="store_true", help="Output as JSON")
+
+    # waves command - show optimal execution order
+    waves_parser = subparsers.add_parser("waves", help="Show optimal execution order for specs")
+    waves_parser.add_argument("--json", action="store_true", help="Output as JSON")
+
     args = parser.parse_args()
 
     if not args.command:
@@ -3115,6 +3591,142 @@ def main():
 
                 if failed > 0:
                     sys.exit(1)
+
+        except Exception as e:
+            print(f"Error: {e}")
+            sys.exit(1)
+
+    elif args.command == "deps":
+        try:
+            graph = DependencyGraph(sdd.specs_dir)
+
+            if args.json:
+                output = {
+                    "nodes": {p: n.to_dict() for p, n in graph.nodes.items()},
+                    "edges": [{"from": e.from_spec, "to": e.to_spec, "type": e.edge_type} for e in graph.edges],
+                    "waves": [[Path(p).stem for p in w] for w in graph.get_execution_order()],
+                    "cycles": graph.detect_circular_dependencies()
+                }
+                print(json.dumps(output, indent=2))
+            elif args.mermaid:
+                print(graph.to_mermaid())
+            elif args.html:
+                output_path = sdd.reports_dir / "dependency-graph.html"
+                saved = graph.save_html(output_path)
+                print(f"✓ Dependency graph saved to: {saved}")
+                print(f"  Open in browser: file://{saved}")
+            else:
+                print(graph.to_ascii())
+
+        except Exception as e:
+            print(f"Error: {e}")
+            sys.exit(1)
+
+    elif args.command == "impact":
+        try:
+            graph = DependencyGraph(sdd.specs_dir)
+
+            # Find the spec path
+            spec_path = args.spec
+            if not Path(spec_path).exists():
+                # Try to find it in specs dir
+                matches = list(sdd.specs_dir.rglob(f"*{args.spec}*"))
+                if matches:
+                    spec_path = str(matches[0])
+                else:
+                    print(f"Error: Spec not found: {args.spec}")
+                    sys.exit(1)
+
+            analysis = graph.get_impact_analysis(spec_path)
+
+            if args.json:
+                print(json.dumps(analysis, indent=2))
+            else:
+                print("\n" + "=" * 60)
+                print("IMPACT ANALYSIS")
+                print("=" * 60)
+                print(f"\nSpec: {Path(spec_path).name}")
+                print(f"Risk Level: {analysis['risk_level'].upper()}")
+                print(f"Total Affected: {analysis['total_impact']} specs")
+                print()
+
+                if analysis['direct_dependents']:
+                    print("Direct Dependents:")
+                    for dep in analysis['direct_dependents']:
+                        print(f"  → {Path(dep).name}")
+                else:
+                    print("Direct Dependents: None")
+                print()
+
+                if analysis['all_affected']:
+                    print("All Affected Specs (cascade):")
+                    for dep in analysis['all_affected']:
+                        print(f"  • {Path(dep).name}")
+                print()
+
+                # Risk assessment
+                if analysis['risk_level'] == 'high':
+                    print("⚠️  HIGH RISK: Changes will affect many specs")
+                    print("   Consider breaking this change into smaller parts")
+                elif analysis['risk_level'] == 'medium':
+                    print("⚡ MEDIUM RISK: Some specs will need updates")
+                else:
+                    print("✅ LOW RISK: Limited impact")
+
+                print("\n" + "=" * 60)
+
+        except Exception as e:
+            print(f"Error: {e}")
+            sys.exit(1)
+
+    elif args.command == "waves":
+        try:
+            graph = DependencyGraph(sdd.specs_dir)
+            waves = graph.get_execution_order()
+            cycles = graph.detect_circular_dependencies()
+
+            if args.json:
+                output = {
+                    "total_specs": len(graph.nodes),
+                    "total_waves": len(waves),
+                    "waves": [
+                        {
+                            "wave": i + 1,
+                            "specs": [Path(p).stem for p in wave],
+                            "parallelism": len(wave)
+                        }
+                        for i, wave in enumerate(waves)
+                    ],
+                    "max_parallelism": max(len(w) for w in waves) if waves else 0,
+                    "circular_dependencies": len(cycles)
+                }
+                print(json.dumps(output, indent=2))
+            else:
+                print("\n" + "=" * 60)
+                print("EXECUTION WAVES")
+                print("=" * 60)
+                print(f"\nTotal Specs: {len(graph.nodes)}")
+                print(f"Total Waves: {len(waves)}")
+                print(f"Max Parallelism: {max(len(w) for w in waves) if waves else 0} specs")
+                print()
+
+                for i, wave in enumerate(waves, 1):
+                    wave_names = [Path(p).stem for p in wave]
+                    print(f"Wave {i} ({len(wave)} parallel):")
+                    for name in wave_names:
+                        print(f"  • {name}")
+                    print()
+
+                if cycles:
+                    print("⚠️  WARNING: Circular dependencies detected!")
+                    print("   Some specs may need manual ordering.")
+                    for cycle in cycles[:3]:
+                        cycle_names = [Path(p).stem for p in cycle]
+                        print(f"   {' → '.join(cycle_names)}")
+                else:
+                    print("✓ No circular dependencies")
+
+                print("\n" + "=" * 60)
 
         except Exception as e:
             print(f"Error: {e}")
