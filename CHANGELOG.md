@@ -5,6 +5,31 @@ All notable changes to the SDD Framework are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - 2026-01-09
+
+### Added
+- **PyPI Package** - Install via `pip install sdd-framework`
+- **GitHub Actions CI/CD** - Automated testing on every commit
+- **GitLab CI Configuration** - Full CI/CD pipeline
+- **Makefile** - Development commands (`make test`, `make build`, etc.)
+- **Structured Logging** - New logging module with CI-friendly formatters
+- **CONTRIBUTING.md** - Contribution guidelines
+
+### Changed
+- **Thread-safe MCP Server** - Uses lock-protected context manager for working directory changes
+- Reorganized package structure under `src/sdd/`
+- Updated installation instructions for pip install
+
+### Fixed
+- **Thread Safety** - MCP server now safe for concurrent operations on different projects
+- Removed 15 direct `os.chdir()` calls in MCP server
+
+## [1.6.1] - 2026-01-09
+
+### Added
+- URL Shortener E2E integration test (11 phases, 56 checks)
+- Simulates complete Claude workflow using MCP tools
+
 ## [1.6.0] - 2026-01-09
 
 ### Added

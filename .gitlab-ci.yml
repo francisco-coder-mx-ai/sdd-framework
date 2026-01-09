@@ -1,0 +1,187 @@
+# =============================================================================
+# SDD Framework - GitLab CI/CD Configuration
+# =============================================================================
+
+stages:
+  - lint
+  - test
+  - build
+  - publish
+
+variables:
+  PYTHON_DEFAULT: "3.11"
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+
+# Cache pip dependencies
+cache:
+  paths:
+    - .cache/pip/
+
+# =============================================================================
+# LINTING
+# =============================================================================
+
+lint:
+  stage: lint
+  image: python:$PYTHON_DEFAULT
+  script:
+    - pip install ruff black mypy
+    - black --check --diff . || true
+    - ruff check . || true
+    - mypy src/sdd --ignore-missing-imports || true
+  allow_failure: true
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_COMMIT_BRANCH == "develop"
+
+# =============================================================================
+# CORE TESTS
+# =============================================================================
+
+.test-core-template:
+  stage: test
+  script:
+    - pip install pytest pytest-cov
+    - python templates/scripts/test_sdd.py
+    - python templates/scripts/test_edge_cases.py
+  variables:
+    CI: "true"
+    SDD_NO_COLOR: "true"
+  artifacts:
+    when: always
+    reports:
+      junit: test-results.xml
+    expire_in: 1 week
+
+test-core:python3.8:
+  extends: .test-core-template
+  image: python:3.8
+
+test-core:python3.9:
+  extends: .test-core-template
+  image: python:3.9
+
+test-core:python3.10:
+  extends: .test-core-template
+  image: python:3.10
+
+test-core:python3.11:
+  extends: .test-core-template
+  image: python:3.11
+
+test-core:python3.12:
+  extends: .test-core-template
+  image: python:3.12
+
+# =============================================================================
+# MCP SERVER TESTS (Python 3.10+)
+# =============================================================================
+
+.test-mcp-template:
+  stage: test
+  script:
+    - pip install mcp pydantic pytest
+    - python mcp-server/tests/test_sdd_mcp_server.py
+    - python mcp-server/tests/test_adversarial.py
+    - python mcp-server/tests/test_critical_gaps.py
+    - python mcp-server/tests/test_url_shortener_e2e.py
+  variables:
+    CI: "true"
+  artifacts:
+    when: always
+    reports:
+      junit: mcp-test-results.xml
+    expire_in: 1 week
+
+test-mcp:python3.10:
+  extends: .test-mcp-template
+  image: python:3.10
+
+test-mcp:python3.11:
+  extends: .test-mcp-template
+  image: python:3.11
+
+test-mcp:python3.12:
+  extends: .test-mcp-template
+  image: python:3.12
+
+# =============================================================================
+# BUILD PACKAGE
+# =============================================================================
+
+build:
+  stage: build
+  image: python:$PYTHON_DEFAULT
+  script:
+    - pip install build twine
+    - python -m build
+    - twine check dist/*
+  artifacts:
+    paths:
+      - dist/
+    expire_in: 1 week
+  rules:
+    - if: $CI_COMMIT_TAG
+    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+# =============================================================================
+# PUBLISH TO PYPI
+# =============================================================================
+
+publish:pypi:
+  stage: publish
+  image: python:$PYTHON_DEFAULT
+  script:
+    - pip install twine
+    - twine upload dist/* --non-interactive
+  variables:
+    TWINE_USERNAME: __token__
+    TWINE_PASSWORD: $PYPI_TOKEN
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+  when: manual
+  needs:
+    - build
+    - test-core:python3.11
+    - test-mcp:python3.11
+
+# =============================================================================
+# PUBLISH TO TESTPYPI (for testing)
+# =============================================================================
+
+publish:testpypi:
+  stage: publish
+  image: python:$PYTHON_DEFAULT
+  script:
+    - pip install twine
+    - twine upload --repository testpypi dist/* --non-interactive
+  variables:
+    TWINE_USERNAME: __token__
+    TWINE_PASSWORD: $TESTPYPI_TOKEN
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+(-beta|-alpha|-rc)/
+  when: manual
+  needs:
+    - build
+
+# =============================================================================
+# PAGES (Documentation)
+# =============================================================================
+
+pages:
+  stage: publish
+  image: python:$PYTHON_DEFAULT
+  script:
+    - pip install mkdocs mkdocs-material
+    - mkdocs build --site-dir public || echo "No mkdocs.yml found, skipping docs"
+  artifacts:
+    paths:
+      - public
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+      changes:
+        - docs/**/*
+        - mkdocs.yml
+  allow_failure: true

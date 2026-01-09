@@ -4,6 +4,31 @@
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.8+-green.svg)](https://python.org)
+[![CI](https://github.com/akercito/sdd-framework/actions/workflows/ci.yml/badge.svg)](https://github.com/akercito/sdd-framework/actions)
+[![PyPI](https://img.shields.io/pypi/v/sdd-framework.svg)](https://pypi.org/project/sdd-framework/)
+
+## Installation
+
+### Via pip (Recommended)
+
+```bash
+# Install core framework
+pip install sdd-framework
+
+# Install with MCP server support (Python 3.10+)
+pip install sdd-framework[mcp]
+
+# Install with development tools
+pip install sdd-framework[dev]
+```
+
+### From Source
+
+```bash
+git clone https://github.com/akercito/sdd-framework.git
+cd sdd-framework
+pip install -e .
+```
 
 ## What is Spec-Driven Development?
 
@@ -35,30 +60,39 @@ SDD:          Spec → Tests → Code → Validate (order)
 ## Quick Start
 
 ```bash
+# Install the framework
+pip install sdd-framework
+
+# Initialize SDD in your project
+cd /path/to/your/project
+sdd init
+
+# Create a new spec
+sdd new-spec api users
+
+# Validate all specs
+sdd lint-all
+
+# View dependency graph
+sdd deps
+
+# Generate task breakdown
+sdd decompose specs/api/users.md
+```
+
+### Alternative: Direct Script Usage
+
+```bash
 # Clone the framework
-git clone https://gitlab.com/fprez/sdd-framework.git
+git clone https://github.com/akercito/sdd-framework.git
 cd sdd-framework
 
 # Copy to your project
 cp templates/scripts/sdd.py /path/to/your/project/
 cp -r templates/specs /path/to/your/project/
-cp templates/CLAUDE.md /path/to/your/project/
 
-# Initialize SDD in your project
-cd /path/to/your/project
+# Use directly
 python3 sdd.py init
-
-# Create a new spec
-python3 sdd.py new-spec api users
-
-# Validate all specs
-python3 sdd.py lint-all
-
-# View dependency graph
-python3 sdd.py deps
-
-# Generate task breakdown
-python3 sdd.py decompose specs/api/users.md
 ```
 
 ## Project Structure
