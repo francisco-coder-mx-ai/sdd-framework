@@ -409,6 +409,9 @@ def test_api_compatibility(result: AdversarialTestResult):
     """Test that MCP server correctly uses underlying SDD APIs."""
     result.set_category("API Compatibility")
 
+    # Save original CWD - tests in this category use os.chdir
+    saved_cwd = os.getcwd()
+
     with tempfile.TemporaryDirectory() as tmpdir:
         base = Path(tmpdir)
         project = create_test_project(base)
@@ -487,6 +490,9 @@ def test_api_compatibility(result: AdversarialTestResult):
             result.failure("validate_implementation API exists", str(e))
         except Exception as e:
             result.warning("validate_implementation API", str(e))
+
+        # Restore CWD before temp directory is deleted
+        os.chdir(saved_cwd)
 
 
 def test_empty_and_edge_projects(result: AdversarialTestResult):
@@ -621,7 +627,7 @@ def test_circular_dependencies(result: AdversarialTestResult):
         # Test 1: deps detects circular
         def test_deps_circular():
             deps = sdd_deps(str(project))
-            assert deps.has_circular == True, "Should detect circular dependencies"
+            assert deps.has_circular == True, f"Should detect circular dependencies (got has_circular={deps.has_circular})"
             assert len(deps.circular_deps) > 0
 
         try:

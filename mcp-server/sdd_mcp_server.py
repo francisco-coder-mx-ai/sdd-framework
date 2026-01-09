@@ -612,7 +612,7 @@ def sdd_deps(working_dir: str) -> DependencyOutput:
                 has_circular=len(cycles) > 0,
                 circular_deps=cycles
             )
-    except Exception as e:
+    except Exception:
         return DependencyOutput(
             nodes=[],
             has_circular=False,
