@@ -214,7 +214,7 @@ def test_working_directory_handling(result: AdversarialTestResult):
             original_cwd = os.getcwd()
             try:
                 sdd_status("/nonexistent/path")
-            except:
+            except Exception:
                 pass
             current_cwd = os.getcwd()
             # CWD may have changed - this is a potential issue
@@ -416,83 +416,85 @@ def test_api_compatibility(result: AdversarialTestResult):
         base = Path(tmpdir)
         project = create_test_project(base)
 
-        # Test 1: Check if decompose_spec exists and returns expected format
-        def test_decompose_api():
-            from sdd import SDDFramework
-            os.chdir(str(project))
-            sdd = SDDFramework()
-
-            # Check method exists
-            assert hasattr(sdd, 'decompose_spec'), "SDDFramework missing decompose_spec method"
-
-            # Try calling it
-            result_dict = sdd.decompose_spec("specs/models/user.md")
-            assert isinstance(result_dict, dict), f"decompose_spec should return dict, got {type(result_dict)}"
-
         try:
-            test_decompose_api()
-            result.success("decompose_spec API exists and works")
-        except AttributeError as e:
-            result.failure("decompose_spec API exists", str(e))
-        except Exception as e:
-            result.warning("decompose_spec API", str(e))
+            # Test 1: Check if decompose_spec exists and returns expected format
+            def test_decompose_api():
+                from sdd import SDDFramework
+                os.chdir(str(project))
+                sdd = SDDFramework()
 
-        # Test 2: Check if generate_test_prompt exists
-        def test_generate_test_api():
-            from sdd import SDDFramework
-            os.chdir(str(project))
-            sdd = SDDFramework()
+                # Check method exists
+                assert hasattr(sdd, 'decompose_spec'), "SDDFramework missing decompose_spec method"
 
-            assert hasattr(sdd, 'generate_test_prompt'), "SDDFramework missing generate_test_prompt"
-            result_dict = sdd.generate_test_prompt("specs/models/user.md")
-            assert isinstance(result_dict, dict)
+                # Try calling it
+                result_dict = sdd.decompose_spec("specs/models/user.md")
+                assert isinstance(result_dict, dict), f"decompose_spec should return dict, got {type(result_dict)}"
 
-        try:
-            test_generate_test_api()
-            result.success("generate_test_prompt API exists")
-        except AttributeError as e:
-            result.failure("generate_test_prompt API exists", str(e))
-        except Exception as e:
-            result.warning("generate_test_prompt API", str(e))
+            try:
+                test_decompose_api()
+                result.success("decompose_spec API exists and works")
+            except AttributeError as e:
+                result.failure("decompose_spec API exists", str(e))
+            except Exception as e:
+                result.warning("decompose_spec API", str(e))
 
-        # Test 3: Check if generate_impl_prompt exists
-        def test_generate_impl_api():
-            from sdd import SDDFramework
-            os.chdir(str(project))
-            sdd = SDDFramework()
+            # Test 2: Check if generate_test_prompt exists
+            def test_generate_test_api():
+                from sdd import SDDFramework
+                os.chdir(str(project))
+                sdd = SDDFramework()
 
-            assert hasattr(sdd, 'generate_impl_prompt'), "SDDFramework missing generate_impl_prompt"
-            result_dict = sdd.generate_impl_prompt("specs/models/user.md")
-            assert isinstance(result_dict, dict)
+                assert hasattr(sdd, 'generate_test_prompt'), "SDDFramework missing generate_test_prompt"
+                result_dict = sdd.generate_test_prompt("specs/models/user.md")
+                assert isinstance(result_dict, dict)
 
-        try:
-            test_generate_impl_api()
-            result.success("generate_impl_prompt API exists")
-        except AttributeError as e:
-            result.failure("generate_impl_prompt API exists", str(e))
-        except Exception as e:
-            result.warning("generate_impl_prompt API", str(e))
+            try:
+                test_generate_test_api()
+                result.success("generate_test_prompt API exists")
+            except AttributeError as e:
+                result.failure("generate_test_prompt API exists", str(e))
+            except Exception as e:
+                result.warning("generate_test_prompt API", str(e))
 
-        # Test 4: Check validate_implementation API
-        def test_validate_api():
-            from sdd import SDDFramework
-            os.chdir(str(project))
-            sdd = SDDFramework()
+            # Test 3: Check if generate_impl_prompt exists
+            def test_generate_impl_api():
+                from sdd import SDDFramework
+                os.chdir(str(project))
+                sdd = SDDFramework()
 
-            assert hasattr(sdd, 'validate_implementation'), "SDDFramework missing validate_implementation"
-            result_dict = sdd.validate_implementation("specs/models/user.md")
-            assert isinstance(result_dict, dict)
+                assert hasattr(sdd, 'generate_impl_prompt'), "SDDFramework missing generate_impl_prompt"
+                result_dict = sdd.generate_impl_prompt("specs/models/user.md")
+                assert isinstance(result_dict, dict)
 
-        try:
-            test_validate_api()
-            result.success("validate_implementation API exists")
-        except AttributeError as e:
-            result.failure("validate_implementation API exists", str(e))
-        except Exception as e:
-            result.warning("validate_implementation API", str(e))
+            try:
+                test_generate_impl_api()
+                result.success("generate_impl_prompt API exists")
+            except AttributeError as e:
+                result.failure("generate_impl_prompt API exists", str(e))
+            except Exception as e:
+                result.warning("generate_impl_prompt API", str(e))
 
-        # Restore CWD before temp directory is deleted
-        os.chdir(saved_cwd)
+            # Test 4: Check validate_implementation API
+            def test_validate_api():
+                from sdd import SDDFramework
+                os.chdir(str(project))
+                sdd = SDDFramework()
+
+                assert hasattr(sdd, 'validate_implementation'), "SDDFramework missing validate_implementation"
+                result_dict = sdd.validate_implementation("specs/models/user.md")
+                assert isinstance(result_dict, dict)
+
+            try:
+                test_validate_api()
+                result.success("validate_implementation API exists")
+            except AttributeError as e:
+                result.failure("validate_implementation API exists", str(e))
+            except Exception as e:
+                result.warning("validate_implementation API", str(e))
+
+        finally:
+            # Always restore CWD before temp directory is deleted
+            os.chdir(saved_cwd)
 
 
 def test_empty_and_edge_projects(result: AdversarialTestResult):
