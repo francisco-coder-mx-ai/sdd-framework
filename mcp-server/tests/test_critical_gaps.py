@@ -37,6 +37,9 @@ from sdd_mcp_server import (
     sdd_decompose,
 )
 
+# Import shared test utilities
+from test_utils import create_project_with_specs, create_test_project
+
 
 class TestResult:
     """Simple test result tracker."""
@@ -62,25 +65,6 @@ class TestResult:
             for name, err in self.errors:
                 print(f"  - {name}: {err}")
         return self.failed == 0
-
-
-def create_project_with_specs(base: Path, specs_config: dict) -> Path:
-    """Create a test project with specified specs."""
-    project = base / "project"
-    project.mkdir(parents=True)
-    (project / "specs" / "models").mkdir(parents=True)
-    (project / "specs" / "api").mkdir(parents=True)
-    (project / "specs" / "features").mkdir(parents=True)
-    (project / ".sdd" / "state").mkdir(parents=True)
-    (project / "tests").mkdir()
-    (project / "src").mkdir()
-
-    for spec_path, content in specs_config.items():
-        full_path = project / spec_path
-        full_path.parent.mkdir(parents=True, exist_ok=True)
-        full_path.write_text(content)
-
-    return project
 
 
 # =============================================================================

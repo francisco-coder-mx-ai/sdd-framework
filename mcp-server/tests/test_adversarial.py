@@ -7,11 +7,8 @@ Tests edge cases, error handling, API compatibility, concurrency, and security.
 
 import os
 import sys
-import json
 import tempfile
-import shutil
 import threading
-import time
 from pathlib import Path
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -37,6 +34,9 @@ from sdd_mcp_server import (
     sdd_ci_check,
     sdd_validate,
 )
+
+# Import shared test utilities
+from test_utils import create_test_project, create_circular_deps_project
 
 
 class AdversarialTestResult:
@@ -87,78 +87,6 @@ class AdversarialTestResult:
                 print(f"  [{category}] {name}: {error}")
 
         return self.failed == 0
-
-
-def create_test_project(base_dir: Path, name: str = "test_project") -> Path:
-    """Create a test project with specs."""
-    project = base_dir / name
-    project.mkdir(parents=True, exist_ok=True)
-
-    # Create structure
-    (project / "specs" / "models").mkdir(parents=True, exist_ok=True)
-    (project / "specs" / "api").mkdir(parents=True, exist_ok=True)
-    (project / "specs" / "features").mkdir(parents=True, exist_ok=True)
-    (project / ".sdd" / "state").mkdir(parents=True, exist_ok=True)
-    (project / "tests").mkdir(exist_ok=True)
-    (project / "src").mkdir(exist_ok=True)
-
-    # Create OVERVIEW.md
-    (project / "specs" / "OVERVIEW.md").write_text("""# Test Project
-
-> Spec ID: `OVERVIEW`
-> Version: 1.0.0
-> Status: Draft
-
-## Overview
-
-Test project for adversarial testing.
-
-## Requirements
-
-| ID | Requirement | Priority |
-|----|-------------|----------|
-| REQ-001 | Core functionality | Must |
-
-## Acceptance Criteria
-
-- [ ] REQ-001: Implemented
-""")
-
-    # Create model spec
-    (project / "specs" / "models" / "user.md").write_text("""# User Model
-
-> Spec ID: `MODEL-USER`
-> Version: 1.0.0
-> Status: Draft
-
-## Overview
-
-User data model.
-
-## Requirements
-
-| ID | Requirement | Priority |
-|----|-------------|----------|
-| REQ-001 | User has id | Must |
-| REQ-002 | User has email | Must |
-
-## Schema
-
-```json
-{"id": "string", "email": "string"}
-```
-
-## Examples
-
-Example user.
-
-## Acceptance Criteria
-
-- [ ] REQ-001: Implemented
-- [ ] REQ-002: Implemented
-""")
-
-    return project
 
 
 # =============================================================================
@@ -577,54 +505,8 @@ def test_circular_dependencies(result: AdversarialTestResult):
     result.set_category("Circular Dependency Detection")
 
     with tempfile.TemporaryDirectory() as tmpdir:
-        base = Path(tmpdir)
-        project = create_test_project(base)
-
-        # Create circular dependencies: A -> B -> C -> A
-        (project / "specs" / "models" / "a.md").write_text("""# Model A
-
-> Spec ID: `MODEL-A`
-
-## Dependencies
-
-- specs/models/b.md
-
-## Requirements
-
-| ID | Requirement | Priority |
-|----|-------------|----------|
-| REQ-001 | Test | Must |
-""")
-
-        (project / "specs" / "models" / "b.md").write_text("""# Model B
-
-> Spec ID: `MODEL-B`
-
-## Dependencies
-
-- specs/models/c.md
-
-## Requirements
-
-| ID | Requirement | Priority |
-|----|-------------|----------|
-| REQ-001 | Test | Must |
-""")
-
-        (project / "specs" / "models" / "c.md").write_text("""# Model C
-
-> Spec ID: `MODEL-C`
-
-## Dependencies
-
-- specs/models/a.md
-
-## Requirements
-
-| ID | Requirement | Priority |
-|----|-------------|----------|
-| REQ-001 | Test | Must |
-""")
+        # Use shared helper for circular deps project (A -> B -> C -> A)
+        project = create_circular_deps_project(Path(tmpdir))
 
         # Test 1: deps detects circular
         def test_deps_circular():

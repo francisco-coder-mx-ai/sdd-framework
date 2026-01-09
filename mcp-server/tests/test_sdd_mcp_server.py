@@ -7,12 +7,9 @@ Tests all tools exposed by the MCP server to ensure correct behavior.
 
 import os
 import sys
-import json
 import tempfile
-import shutil
 from pathlib import Path
 from datetime import datetime
-from typing import Dict, Any
 
 import pytest
 
@@ -47,6 +44,9 @@ from sdd_mcp_server import (
     GenerateOutput,
     CICheckOutput,
 )
+
+# Import shared test utilities
+from test_utils import create_test_project
 
 
 class _TestResult:
@@ -91,203 +91,10 @@ def result():
     return _TestResult()
 
 
-def create_test_project(base_dir: Path) -> Path:
-    """Create a complete test project with specs."""
-    project = base_dir / "test_project"
-    project.mkdir(parents=True, exist_ok=True)
-
-    specs = project / "specs"
-    specs.mkdir(exist_ok=True)
-    (specs / "models").mkdir(exist_ok=True)
-    (specs / "api").mkdir(exist_ok=True)
-    (specs / "features").mkdir(exist_ok=True)
-
-    # Create OVERVIEW.md
-    (specs / "OVERVIEW.md").write_text("""# Test Project
-
-> Spec ID: `OVERVIEW`
-> Version: 1.0.0
-> Status: Draft
-
-## Overview
-
-A test project for MCP server validation.
-
-## Requirements
-
-| ID | Requirement | Priority |
-|----|-------------|----------|
-| REQ-001 | Core functionality | Must |
-| REQ-002 | API endpoints | Must |
-
-## Acceptance Criteria
-
-- [ ] REQ-001: Implemented
-- [ ] REQ-002: Implemented
-""")
-
-    # Create model spec
-    (specs / "models" / "user.md").write_text("""# User Model
-
-> Spec ID: `MODEL-USER`
-> Version: 1.0.0
-> Status: Draft
-
-## Overview
-
-User data model for the application.
-
-## Requirements
-
-| ID | Requirement | Priority |
-|----|-------------|----------|
-| REQ-001 | User has id field | Must |
-| REQ-002 | User has email field | Must |
-| REQ-003 | Email must be valid | Must |
-
-## Schema
-
-```json
-{
-  "id": "string",
-  "email": "string",
-  "created_at": "datetime"
-}
-```
-
-## Validation Rules
-
-- `id`: Required, unique identifier
-- `email`: Required, valid email format
-- `created_at`: Auto-generated
-
-## Examples
-
-```json
-{
-  "id": "user-123",
-  "email": "test@example.com",
-  "created_at": "2024-01-01T00:00:00Z"
-}
-```
-
-## Acceptance Criteria
-
-- [ ] REQ-001: id field exists
-- [ ] REQ-002: email field exists
-- [ ] REQ-003: email validation works
-""")
-
-    # Create API spec with dependency
-    (specs / "api" / "users.md").write_text("""# Users API
-
-> Spec ID: `API-USERS`
-> Version: 1.0.0
-> Status: Draft
-
-## Overview
-
-REST API for user management.
-
-## Dependencies
-
-- specs/models/user.md
-
-## Requirements
-
-| ID | Requirement | Priority |
-|----|-------------|----------|
-| REQ-001 | GET /users returns list | Must |
-| REQ-002 | POST /users creates user | Must |
-| REQ-003 | GET /users/:id returns user | Must |
-
-## Endpoints
-
-### GET /api/users
-
-**Response 200:**
-```json
-{
-  "users": [
-    {"id": "user-123", "email": "test@example.com"}
-  ]
-}
-```
-
-### POST /api/users
-
-**Request:**
-```json
-{
-  "email": "new@example.com"
-}
-```
-
-**Response 201:**
-```json
-{
-  "id": "user-456",
-  "email": "new@example.com"
-}
-```
-
-### GET /api/users/:id
-
-**Response 200:**
-```json
-{
-  "id": "user-123",
-  "email": "test@example.com"
-}
-```
-
-## Examples
-
-See endpoint examples above.
-
-## Acceptance Criteria
-
-- [ ] REQ-001: List endpoint works
-- [ ] REQ-002: Create endpoint works
-- [ ] REQ-003: Get by ID works
-""")
-
-    # Create tests directory with test file
-    tests = project / "tests"
-    tests.mkdir(exist_ok=True)
-    (tests / "test_users.py").write_text("""# @spec specs/api/users.md
-# @requirement REQ-001
-
-def test_get_users():
-    pass
-
-# @requirement REQ-002
-def test_create_user():
-    pass
-""")
-
-    # Create src directory with implementation
-    src = project / "src"
-    src.mkdir(exist_ok=True)
-    (src / "users.py").write_text("""# @implements specs/api/users.md
-# @requirement REQ-001, REQ-002
-
-def get_users():
-    return []
-
-def create_user(email):
-    return {"id": "new", "email": email}
-""")
-
-    # Create .sdd directory
-    sdd_dir = project / ".sdd"
-    sdd_dir.mkdir(exist_ok=True)
-    (sdd_dir / "state").mkdir(exist_ok=True)
-    (sdd_dir / "logs").mkdir(exist_ok=True)
-    (sdd_dir / "prompts").mkdir(exist_ok=True)
-    (sdd_dir / "reports").mkdir(exist_ok=True)
-
-    return project
+# Helper to create full project (uses shared utility with full_structure)
+def _create_full_project(base_dir: Path) -> Path:
+    """Create a complete test project with all components."""
+    return create_test_project(base_dir, full_structure=True)
 
 
 # =============================================================================
@@ -319,7 +126,7 @@ def test_project_management(result: _TestResult):
 
         # Test sdd_status
         def test_status():
-            project = create_test_project(base / "status_test")
+            project = _create_full_project(base / "status_test")
 
             status = sdd_status(str(project))
             assert isinstance(status, SDDStatus)
@@ -354,7 +161,7 @@ def test_spec_management(result: _TestResult):
 
     with tempfile.TemporaryDirectory() as tmpdir:
         base = Path(tmpdir)
-        project = create_test_project(base / "spec_test")
+        project = _create_full_project(base / "spec_test")
 
         # Test sdd_new_spec
         def test_new_spec_model():
@@ -416,7 +223,7 @@ def test_spec_management(result: _TestResult):
         # Test sdd_lint_all
         def test_lint_all():
             # Create fresh project for this test
-            lint_project = create_test_project(base / "lint_all_test")
+            lint_project = _create_full_project(base / "lint_all_test")
             lint_all = sdd_lint_all(str(lint_project))
             assert isinstance(lint_all, LintAllOutput)
             assert lint_all.total_specs >= 3, f"Expected >= 3 specs, got {lint_all.total_specs}"
@@ -435,7 +242,7 @@ def test_dependency_analysis(result: _TestResult):
 
     with tempfile.TemporaryDirectory() as tmpdir:
         base = Path(tmpdir)
-        project = create_test_project(base / "deps_test")
+        project = _create_full_project(base / "deps_test")
 
         # Test sdd_deps
         def test_deps():
@@ -453,7 +260,7 @@ def test_dependency_analysis(result: _TestResult):
         # Test sdd_waves
         def test_waves():
             # Create fresh project for this test
-            waves_project = create_test_project(base / "waves_test")
+            waves_project = _create_full_project(base / "waves_test")
             waves = sdd_waves(str(waves_project))
             assert isinstance(waves, WavesOutput)
             assert waves.total_waves >= 1, f"Expected >= 1 waves, got {waves.total_waves}"
@@ -486,7 +293,7 @@ def test_traceability(result: _TestResult):
 
     with tempfile.TemporaryDirectory() as tmpdir:
         base = Path(tmpdir)
-        project = create_test_project(base / "trace_test")
+        project = _create_full_project(base / "trace_test")
 
         # Test sdd_trace
         def test_trace():
@@ -507,7 +314,7 @@ def test_code_generation(result: _TestResult):
 
     with tempfile.TemporaryDirectory() as tmpdir:
         base = Path(tmpdir)
-        project = create_test_project(base / "gen_test")
+        project = _create_full_project(base / "gen_test")
 
         # Test sdd_decompose
         def test_decompose():
@@ -552,7 +359,7 @@ def test_ci_validation(result: _TestResult):
 
     with tempfile.TemporaryDirectory() as tmpdir:
         base = Path(tmpdir)
-        project = create_test_project(base / "ci_test")
+        project = _create_full_project(base / "ci_test")
 
         # Test sdd_ci_check
         def test_ci_check():
@@ -613,7 +420,7 @@ def test_error_handling(result: _TestResult):
 
         # Test lint with bad path
         def test_lint_bad_path():
-            project = create_test_project(base / "error_test")
+            project = _create_full_project(base / "error_test")
             lint_result = sdd_lint(str(project), "../../../etc/passwd")
             assert isinstance(lint_result, LintResultOutput)
             # Should not crash
