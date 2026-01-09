@@ -1329,6 +1329,1067 @@ class DependencyGraph:
         return str(output_path)
 
 
+# =============================================================================
+# REQUIREMENT TRACEABILITY ENGINE
+# =============================================================================
+
+@dataclass
+class SpecRequirement:
+    """A requirement defined in a spec file."""
+    id: str                    # REQ-001
+    text: str                  # The requirement description
+    priority: str              # Must/Should/Could/Unknown
+    spec_path: str             # Path to the spec file
+    line_number: int           # Line number in spec
+
+    def to_dict(self) -> Dict:
+        return asdict(self)
+
+
+@dataclass
+class TestReference:
+    """A reference to a requirement found in a test file."""
+    requirement_id: str        # REQ-001
+    file_path: str             # Path to the test file
+    line_number: int           # Line number of reference
+    test_name: str             # Name of the test/describe block
+    annotation_type: str       # @requirement, @spec, describe-text, implicit
+    context: str               # Surrounding code context
+
+    def to_dict(self) -> Dict:
+        return asdict(self)
+
+
+@dataclass
+class ImplementationReference:
+    """A reference to a requirement found in implementation code."""
+    requirement_id: str        # REQ-001
+    file_path: str             # Path to the source file
+    line_number: int           # Line number of reference
+    function_name: str         # Function/class/method name
+    annotation_type: str       # @implements, @requirement, comment
+    context: str               # Surrounding code context
+
+    def to_dict(self) -> Dict:
+        return asdict(self)
+
+
+@dataclass
+class TraceabilityEntry:
+    """Complete traceability for a single requirement."""
+    requirement: SpecRequirement
+    tests: List[TestReference] = field(default_factory=list)
+    implementations: List[ImplementationReference] = field(default_factory=list)
+
+    @property
+    def status(self) -> str:
+        """Determine traceability status."""
+        has_tests = len(self.tests) > 0
+        has_impl = len(self.implementations) > 0
+
+        if has_tests and has_impl:
+            return "complete"
+        elif has_impl and not has_tests:
+            return "missing_test"
+        elif has_tests and not has_impl:
+            return "missing_impl"
+        else:
+            return "not_started"
+
+    @property
+    def is_complete(self) -> bool:
+        return self.status == "complete"
+
+    def to_dict(self) -> Dict:
+        return {
+            "requirement": self.requirement.to_dict(),
+            "tests": [t.to_dict() for t in self.tests],
+            "implementations": [i.to_dict() for i in self.implementations],
+            "status": self.status,
+            "is_complete": self.is_complete
+        }
+
+
+@dataclass
+class TraceabilityMatrix:
+    """Complete traceability matrix for a spec or project."""
+    spec_path: str
+    entries: List[TraceabilityEntry] = field(default_factory=list)
+    scan_timestamp: str = ""
+
+    @property
+    def total_requirements(self) -> int:
+        return len(self.entries)
+
+    @property
+    def complete_count(self) -> int:
+        return sum(1 for e in self.entries if e.status == "complete")
+
+    @property
+    def tested_count(self) -> int:
+        return sum(1 for e in self.entries if len(e.tests) > 0)
+
+    @property
+    def implemented_count(self) -> int:
+        return sum(1 for e in self.entries if len(e.implementations) > 0)
+
+    @property
+    def coverage_percent(self) -> float:
+        if self.total_requirements == 0:
+            return 0.0
+        return round((self.complete_count / self.total_requirements) * 100, 1)
+
+    @property
+    def test_coverage_percent(self) -> float:
+        if self.total_requirements == 0:
+            return 0.0
+        return round((self.tested_count / self.total_requirements) * 100, 1)
+
+    @property
+    def impl_coverage_percent(self) -> float:
+        if self.total_requirements == 0:
+            return 0.0
+        return round((self.implemented_count / self.total_requirements) * 100, 1)
+
+    def get_by_status(self, status: str) -> List[TraceabilityEntry]:
+        return [e for e in self.entries if e.status == status]
+
+    def to_dict(self) -> Dict:
+        return {
+            "spec_path": self.spec_path,
+            "scan_timestamp": self.scan_timestamp,
+            "summary": {
+                "total_requirements": self.total_requirements,
+                "complete": self.complete_count,
+                "tested": self.tested_count,
+                "implemented": self.implemented_count,
+                "coverage_percent": self.coverage_percent,
+                "test_coverage_percent": self.test_coverage_percent,
+                "impl_coverage_percent": self.impl_coverage_percent
+            },
+            "entries": [e.to_dict() for e in self.entries]
+        }
+
+
+@dataclass
+class OrphanCode:
+    """Code that references no spec or has unknown requirement references."""
+    file_path: str
+    line_number: int
+    code_type: str             # function, class, method, test
+    name: str                  # Name of the code element
+    reason: str                # Why it's considered orphan
+    context: str               # Surrounding code
+
+    def to_dict(self) -> Dict:
+        return asdict(self)
+
+
+class RequirementTracer:
+    """
+    Traces requirements from specs through tests to implementation.
+
+    Provides complete requirement traceability:
+    - REQ-XXX in spec → @requirement REQ-XXX in test → @implements in code
+
+    Features:
+    - Extract requirements from spec files (REQ-XXX patterns)
+    - Scan test files for requirement annotations
+    - Scan source files for implementation annotations
+    - Build complete traceability matrix
+    - Detect orphan code (code without spec references)
+    - Multiple output formats (ASCII, JSON, HTML, Markdown)
+
+    Annotation patterns recognized:
+    - @requirement REQ-XXX
+    - @spec specs/path/to/spec.md
+    - @implements specs/path/to/spec.md
+    - @implements REQ-XXX
+    - REQ-XXX in comments or test descriptions
+    """
+
+    # File patterns for different file types
+    TEST_PATTERNS = [
+        "**/*.test.ts", "**/*.test.js", "**/*.test.tsx", "**/*.test.jsx",
+        "**/*.spec.ts", "**/*.spec.js", "**/*.spec.tsx", "**/*.spec.jsx",
+        "**/test_*.py", "**/*_test.py", "**/test*.py"
+    ]
+
+    SRC_PATTERNS = [
+        "**/*.ts", "**/*.js", "**/*.tsx", "**/*.jsx", "**/*.py"
+    ]
+
+    # Directories to exclude
+    EXCLUDE_DIRS = ["node_modules", ".git", "dist", "build", "__pycache__", ".sdd", "coverage"]
+
+    def __init__(self, project_root: Path):
+        self.project_root = Path(project_root).resolve()
+        self.specs_dir = self.project_root / "specs"
+        self.src_dir = self.project_root / "src"
+        self.tests_dir = self.project_root / "tests"
+
+        # Cache for performance
+        self._spec_cache: Dict[str, str] = {}
+        self._test_cache: Dict[str, str] = {}
+        self._src_cache: Dict[str, str] = {}
+
+        # Precompiled regex patterns for performance
+        self._patterns = {
+            # Requirement patterns in specs (definition)
+            "req_definition": re.compile(
+                r"^\s*[-*|]?\s*\*?\*?(?:REQ-(\d+))\*?\*?\s*[:|]\s*(.+?)(?:\s*\|.*)?$",
+                re.MULTILINE
+            ),
+            # Requirement patterns in specs (table format)
+            "req_table": re.compile(
+                r"\|\s*REQ-(\d+)\s*\|\s*([^|]+)\s*\|\s*(\w+)\s*\|",
+                re.MULTILINE
+            ),
+            # Annotation patterns in code
+            "annotation_requirement": re.compile(
+                r"@requirement\s+REQ-(\d+)",
+                re.IGNORECASE
+            ),
+            "annotation_spec": re.compile(
+                r"@spec\s+(specs/[\w/.-]+\.md)",
+                re.IGNORECASE
+            ),
+            "annotation_implements": re.compile(
+                r"@implements\s+((?:specs/[\w/.-]+\.md)|(?:REQ-\d+))",
+                re.IGNORECASE
+            ),
+            # Inline REQ references in comments or strings
+            "inline_req": re.compile(
+                r"REQ-(\d+)",
+                re.IGNORECASE
+            ),
+            # Test describe/it blocks with REQ references
+            "test_describe": re.compile(
+                r"(?:describe|it|test)\s*\(\s*['\"`]([^'\"]+REQ-\d+[^'\"]*)['\"`]",
+                re.IGNORECASE
+            ),
+            # Function/class definitions
+            "function_def": re.compile(
+                r"(?:function|async function|const|let|var)\s+(\w+)|(?:class)\s+(\w+)|def\s+(\w+)"
+            ),
+            # JSDoc/docstring blocks
+            "jsdoc_block": re.compile(
+                r"/\*\*[\s\S]*?\*/",
+                re.MULTILINE
+            ),
+            "python_docstring": re.compile(
+                r'"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'',
+                re.MULTILINE
+            )
+        }
+
+    def _should_exclude(self, path: Path) -> bool:
+        """Check if path should be excluded from scanning."""
+        path_str = str(path)
+        for exclude in self.EXCLUDE_DIRS:
+            if f"/{exclude}/" in path_str or path_str.endswith(f"/{exclude}"):
+                return True
+        return False
+
+    def _read_file_safe(self, path: Path) -> Optional[str]:
+        """Safely read a file, returning None on error."""
+        try:
+            return path.read_text(encoding='utf-8', errors='ignore')
+        except Exception:
+            return None
+
+    def _get_line_number(self, content: str, position: int) -> int:
+        """Get line number from character position."""
+        return content[:position].count('\n') + 1
+
+    def _get_context(self, content: str, line_number: int, context_lines: int = 2) -> str:
+        """Get surrounding context for a line."""
+        lines = content.split('\n')
+        start = max(0, line_number - context_lines - 1)
+        end = min(len(lines), line_number + context_lines)
+        return '\n'.join(lines[start:end])
+
+    def _extract_function_name(self, content: str, line_number: int) -> str:
+        """Extract the function/class name containing a line."""
+        lines = content.split('\n')
+
+        # Search backwards for function/class definition
+        for i in range(line_number - 1, max(0, line_number - 50), -1):
+            if i >= len(lines):
+                continue
+            line = lines[i]
+            match = self._patterns["function_def"].search(line)
+            if match:
+                # Return first non-None group
+                for group in match.groups():
+                    if group:
+                        return group
+
+        return "unknown"
+
+    # =========================================================================
+    # REQUIREMENT EXTRACTION FROM SPECS
+    # =========================================================================
+
+    def extract_requirements(self, spec_path: str) -> List[SpecRequirement]:
+        """
+        Extract all requirements from a spec file.
+
+        Handles multiple formats:
+        - Table format: | REQ-001 | Description | Priority |
+        - List format: - REQ-001: Description
+        - Inline format: REQ-001 in text
+        """
+        path = Path(spec_path)
+        if not path.exists():
+            return []
+
+        content = self._read_file_safe(path)
+        if not content:
+            return []
+
+        requirements: Dict[str, SpecRequirement] = {}
+        lines = content.split('\n')
+
+        # Method 1: Table format (most reliable)
+        for match in self._patterns["req_table"].finditer(content):
+            req_num = match.group(1)
+            req_id = f"REQ-{req_num}"
+            if req_id not in requirements:
+                line_num = self._get_line_number(content, match.start())
+                requirements[req_id] = SpecRequirement(
+                    id=req_id,
+                    text=match.group(2).strip(),
+                    priority=match.group(3).strip() if match.group(3) else "Unknown",
+                    spec_path=str(path),
+                    line_number=line_num
+                )
+
+        # Method 2: List/definition format
+        for match in self._patterns["req_definition"].finditer(content):
+            req_num = match.group(1)
+            req_id = f"REQ-{req_num}"
+            if req_id not in requirements:
+                line_num = self._get_line_number(content, match.start())
+                text = match.group(2).strip() if match.group(2) else ""
+                # Try to detect priority from text
+                priority = "Unknown"
+                text_lower = text.lower()
+                if "must" in text_lower:
+                    priority = "Must"
+                elif "should" in text_lower:
+                    priority = "Should"
+                elif "could" in text_lower:
+                    priority = "Could"
+
+                requirements[req_id] = SpecRequirement(
+                    id=req_id,
+                    text=text[:200],  # Truncate long text
+                    priority=priority,
+                    spec_path=str(path),
+                    line_number=line_num
+                )
+
+        # Method 3: Inline REQ references (lower confidence)
+        # Only add if not already found
+        for match in self._patterns["inline_req"].finditer(content):
+            req_num = match.group(1)
+            req_id = f"REQ-{req_num}"
+            if req_id not in requirements:
+                line_num = self._get_line_number(content, match.start())
+                # Get context around the match
+                line = lines[line_num - 1] if line_num <= len(lines) else ""
+                requirements[req_id] = SpecRequirement(
+                    id=req_id,
+                    text=line.strip()[:100],
+                    priority="Unknown",
+                    spec_path=str(path),
+                    line_number=line_num
+                )
+
+        # Sort by requirement number
+        sorted_reqs = sorted(
+            requirements.values(),
+            key=lambda r: int(r.id.replace("REQ-", ""))
+        )
+
+        return sorted_reqs
+
+    # =========================================================================
+    # TEST FILE SCANNING
+    # =========================================================================
+
+    def _scan_test_file(self, file_path: Path, target_req_id: Optional[str] = None) -> List[TestReference]:
+        """
+        Scan a test file for requirement references.
+
+        Args:
+            file_path: Path to test file
+            target_req_id: If provided, only find references to this requirement
+        """
+        content = self._read_file_safe(file_path)
+        if not content:
+            return []
+
+        references: List[TestReference] = []
+        lines = content.split('\n')
+
+        # Scan JSDoc blocks
+        for match in self._patterns["jsdoc_block"].finditer(content):
+            block = match.group(0)
+            block_line = self._get_line_number(content, match.start())
+
+            # Check for @requirement annotation
+            for req_match in self._patterns["annotation_requirement"].finditer(block):
+                req_id = f"REQ-{req_match.group(1)}"
+                if target_req_id and req_id != target_req_id:
+                    continue
+
+                # Find the test name after this block
+                test_name = self._find_next_test_name(content, match.end())
+
+                references.append(TestReference(
+                    requirement_id=req_id,
+                    file_path=str(file_path),
+                    line_number=block_line,
+                    test_name=test_name,
+                    annotation_type="@requirement",
+                    context=self._get_context(content, block_line)
+                ))
+
+            # Check for @spec annotation
+            for spec_match in self._patterns["annotation_spec"].finditer(block):
+                spec_path = spec_match.group(1)
+                # Extract requirements from referenced spec
+                spec_reqs = self.extract_requirements(str(self.project_root / spec_path))
+                for req in spec_reqs:
+                    if target_req_id and req.id != target_req_id:
+                        continue
+                    test_name = self._find_next_test_name(content, match.end())
+                    references.append(TestReference(
+                        requirement_id=req.id,
+                        file_path=str(file_path),
+                        line_number=block_line,
+                        test_name=test_name,
+                        annotation_type="@spec",
+                        context=self._get_context(content, block_line)
+                    ))
+
+        # Scan Python docstrings
+        for match in self._patterns["python_docstring"].finditer(content):
+            block = match.group(0)
+            block_line = self._get_line_number(content, match.start())
+
+            for req_match in self._patterns["inline_req"].finditer(block):
+                req_id = f"REQ-{req_match.group(1)}"
+                if target_req_id and req_id != target_req_id:
+                    continue
+
+                test_name = self._extract_function_name(content, block_line)
+                references.append(TestReference(
+                    requirement_id=req_id,
+                    file_path=str(file_path),
+                    line_number=block_line,
+                    test_name=test_name,
+                    annotation_type="docstring",
+                    context=self._get_context(content, block_line)
+                ))
+
+        # Scan describe/it/test blocks with REQ in name
+        for match in self._patterns["test_describe"].finditer(content):
+            test_name = match.group(1)
+            line_num = self._get_line_number(content, match.start())
+
+            # Find REQ references in the test name
+            for req_match in self._patterns["inline_req"].finditer(test_name):
+                req_id = f"REQ-{req_match.group(1)}"
+                if target_req_id and req_id != target_req_id:
+                    continue
+
+                references.append(TestReference(
+                    requirement_id=req_id,
+                    file_path=str(file_path),
+                    line_number=line_num,
+                    test_name=test_name,
+                    annotation_type="describe-text",
+                    context=self._get_context(content, line_num)
+                ))
+
+        # Scan inline comments with REQ references
+        for i, line in enumerate(lines, 1):
+            # Skip if in JSDoc (already processed)
+            if "/**" in line or "*/" in line or line.strip().startswith("*"):
+                continue
+
+            # Look for comment-style references
+            if "//" in line or "#" in line:
+                for req_match in self._patterns["inline_req"].finditer(line):
+                    req_id = f"REQ-{req_match.group(1)}"
+                    if target_req_id and req_id != target_req_id:
+                        continue
+
+                    # Check if this is a meaningful reference (not just a mention)
+                    if any(kw in line.lower() for kw in ["test", "verify", "check", "ensure", "validate"]):
+                        references.append(TestReference(
+                            requirement_id=req_id,
+                            file_path=str(file_path),
+                            line_number=i,
+                            test_name=self._extract_function_name(content, i),
+                            annotation_type="comment",
+                            context=self._get_context(content, i)
+                        ))
+
+        return references
+
+    def _find_next_test_name(self, content: str, start_pos: int) -> str:
+        """Find the next test/describe name after a position."""
+        remaining = content[start_pos:start_pos + 500]  # Look ahead 500 chars
+
+        match = self._patterns["test_describe"].search(remaining)
+        if match:
+            return match.group(1)[:80]  # Truncate long names
+
+        # Fallback: look for function definition
+        match = self._patterns["function_def"].search(remaining)
+        if match:
+            for group in match.groups():
+                if group:
+                    return group
+
+        return "unknown"
+
+    def find_test_references(self, requirement_id: str) -> List[TestReference]:
+        """Find all test references to a specific requirement."""
+        references: List[TestReference] = []
+
+        for pattern in self.TEST_PATTERNS:
+            for test_file in self.tests_dir.glob(pattern):
+                if self._should_exclude(test_file):
+                    continue
+                refs = self._scan_test_file(test_file, requirement_id)
+                references.extend(refs)
+
+        # Also check src directory for test files (some projects mix them)
+        for pattern in self.TEST_PATTERNS:
+            for test_file in self.src_dir.glob(pattern):
+                if self._should_exclude(test_file):
+                    continue
+                refs = self._scan_test_file(test_file, requirement_id)
+                references.extend(refs)
+
+        return references
+
+    # =========================================================================
+    # SOURCE FILE SCANNING
+    # =========================================================================
+
+    def _scan_src_file(self, file_path: Path, target_req_id: Optional[str] = None) -> List[ImplementationReference]:
+        """
+        Scan a source file for requirement implementations.
+
+        Args:
+            file_path: Path to source file
+            target_req_id: If provided, only find implementations of this requirement
+        """
+        # Skip test files
+        file_str = str(file_path)
+        if ".test." in file_str or ".spec." in file_str or "test_" in file_str:
+            return []
+
+        content = self._read_file_safe(file_path)
+        if not content:
+            return []
+
+        references: List[ImplementationReference] = []
+
+        # Scan JSDoc blocks
+        for match in self._patterns["jsdoc_block"].finditer(content):
+            block = match.group(0)
+            block_line = self._get_line_number(content, match.start())
+
+            # Check for @implements annotation
+            for impl_match in self._patterns["annotation_implements"].finditer(block):
+                impl_ref = impl_match.group(1)
+
+                if impl_ref.startswith("REQ-"):
+                    req_id = impl_ref
+                    if target_req_id and req_id != target_req_id:
+                        continue
+
+                    references.append(ImplementationReference(
+                        requirement_id=req_id,
+                        file_path=str(file_path),
+                        line_number=block_line,
+                        function_name=self._extract_function_name(content, match.end()),
+                        annotation_type="@implements",
+                        context=self._get_context(content, block_line)
+                    ))
+                elif impl_ref.startswith("specs/"):
+                    # Reference to spec file - extract requirements
+                    spec_reqs = self.extract_requirements(str(self.project_root / impl_ref))
+                    for req in spec_reqs:
+                        if target_req_id and req.id != target_req_id:
+                            continue
+                        references.append(ImplementationReference(
+                            requirement_id=req.id,
+                            file_path=str(file_path),
+                            line_number=block_line,
+                            function_name=self._extract_function_name(content, match.end()),
+                            annotation_type="@implements-spec",
+                            context=self._get_context(content, block_line)
+                        ))
+
+            # Check for @requirement annotation
+            for req_match in self._patterns["annotation_requirement"].finditer(block):
+                req_id = f"REQ-{req_match.group(1)}"
+                if target_req_id and req_id != target_req_id:
+                    continue
+
+                references.append(ImplementationReference(
+                    requirement_id=req_id,
+                    file_path=str(file_path),
+                    line_number=block_line,
+                    function_name=self._extract_function_name(content, match.end()),
+                    annotation_type="@requirement",
+                    context=self._get_context(content, block_line)
+                ))
+
+        # Scan Python docstrings
+        for match in self._patterns["python_docstring"].finditer(content):
+            block = match.group(0)
+            block_line = self._get_line_number(content, match.start())
+
+            for req_match in self._patterns["inline_req"].finditer(block):
+                req_id = f"REQ-{req_match.group(1)}"
+                if target_req_id and req_id != target_req_id:
+                    continue
+
+                references.append(ImplementationReference(
+                    requirement_id=req_id,
+                    file_path=str(file_path),
+                    line_number=block_line,
+                    function_name=self._extract_function_name(content, block_line),
+                    annotation_type="docstring",
+                    context=self._get_context(content, block_line)
+                ))
+
+        return references
+
+    def find_impl_references(self, requirement_id: str) -> List[ImplementationReference]:
+        """Find all implementation references to a specific requirement."""
+        references: List[ImplementationReference] = []
+
+        for pattern in self.SRC_PATTERNS:
+            for src_file in self.src_dir.glob(pattern):
+                if self._should_exclude(src_file):
+                    continue
+                refs = self._scan_src_file(src_file, requirement_id)
+                references.extend(refs)
+
+        return references
+
+    # =========================================================================
+    # TRACEABILITY MATRIX BUILDING
+    # =========================================================================
+
+    def build_matrix(self, spec_path: str) -> TraceabilityMatrix:
+        """
+        Build complete traceability matrix for a spec.
+
+        For each requirement in the spec:
+        1. Find all test references
+        2. Find all implementation references
+        3. Determine traceability status
+        """
+        requirements = self.extract_requirements(spec_path)
+        entries: List[TraceabilityEntry] = []
+
+        for req in requirements:
+            tests = self.find_test_references(req.id)
+            impls = self.find_impl_references(req.id)
+
+            entries.append(TraceabilityEntry(
+                requirement=req,
+                tests=tests,
+                implementations=impls
+            ))
+
+        return TraceabilityMatrix(
+            spec_path=spec_path,
+            entries=entries,
+            scan_timestamp=datetime.now().isoformat()
+        )
+
+    def build_matrix_all(self) -> Dict[str, TraceabilityMatrix]:
+        """Build traceability matrices for all specs."""
+        matrices: Dict[str, TraceabilityMatrix] = {}
+
+        for spec_file in self.specs_dir.rglob("*.md"):
+            if "_templates" in str(spec_file):
+                continue
+            if self._should_exclude(spec_file):
+                continue
+
+            matrix = self.build_matrix(str(spec_file))
+            if matrix.total_requirements > 0:
+                matrices[str(spec_file)] = matrix
+
+        return matrices
+
+    # =========================================================================
+    # ORPHAN CODE DETECTION
+    # =========================================================================
+
+    def find_orphan_code(self) -> Dict[str, List[OrphanCode]]:
+        """
+        Find code that has no traceability to specs.
+
+        Returns:
+        - orphan_tests: Test files/functions with no @spec or @requirement
+        - orphan_impl: Implementation with no @implements
+        - unknown_refs: Code referencing non-existent requirements
+        """
+        orphans: Dict[str, List[OrphanCode]] = {
+            "orphan_tests": [],
+            "orphan_impl": [],
+            "unknown_refs": []
+        }
+
+        # Get all known requirements from specs
+        known_reqs = set()
+        for spec_file in self.specs_dir.rglob("*.md"):
+            if "_templates" in str(spec_file):
+                continue
+            for req in self.extract_requirements(str(spec_file)):
+                known_reqs.add(req.id)
+
+        # Scan test files for orphans
+        for pattern in self.TEST_PATTERNS:
+            for test_file in self.tests_dir.glob(pattern):
+                if self._should_exclude(test_file):
+                    continue
+
+                content = self._read_file_safe(test_file)
+                if not content:
+                    continue
+
+                # Check if file has any spec/requirement annotations
+                has_annotation = (
+                    self._patterns["annotation_requirement"].search(content) or
+                    self._patterns["annotation_spec"].search(content) or
+                    self._patterns["test_describe"].search(content)
+                )
+
+                if not has_annotation:
+                    orphans["orphan_tests"].append(OrphanCode(
+                        file_path=str(test_file),
+                        line_number=1,
+                        code_type="test_file",
+                        name=test_file.name,
+                        reason="No @spec or @requirement annotations found",
+                        context=""
+                    ))
+
+                # Check for unknown requirement references
+                for match in self._patterns["inline_req"].finditer(content):
+                    req_id = f"REQ-{match.group(1)}"
+                    if req_id not in known_reqs:
+                        line_num = self._get_line_number(content, match.start())
+                        orphans["unknown_refs"].append(OrphanCode(
+                            file_path=str(test_file),
+                            line_number=line_num,
+                            code_type="test",
+                            name=req_id,
+                            reason=f"References unknown requirement {req_id}",
+                            context=self._get_context(content, line_num)
+                        ))
+
+        # Scan source files for orphans
+        for pattern in self.SRC_PATTERNS:
+            for src_file in self.src_dir.glob(pattern):
+                if self._should_exclude(src_file):
+                    continue
+
+                # Skip test files
+                file_str = str(src_file)
+                if ".test." in file_str or ".spec." in file_str:
+                    continue
+
+                content = self._read_file_safe(src_file)
+                if not content:
+                    continue
+
+                # Check for unknown requirement references
+                for match in self._patterns["inline_req"].finditer(content):
+                    req_id = f"REQ-{match.group(1)}"
+                    if req_id not in known_reqs:
+                        line_num = self._get_line_number(content, match.start())
+                        orphans["unknown_refs"].append(OrphanCode(
+                            file_path=str(src_file),
+                            line_number=line_num,
+                            code_type="implementation",
+                            name=req_id,
+                            reason=f"References unknown requirement {req_id}",
+                            context=self._get_context(content, line_num)
+                        ))
+
+        return orphans
+
+    # =========================================================================
+    # OUTPUT FORMATS
+    # =========================================================================
+
+    def to_ascii(self, matrix: TraceabilityMatrix) -> str:
+        """Generate ASCII visualization of traceability matrix."""
+        lines = [
+            "=" * 70,
+            "REQUIREMENT TRACEABILITY MATRIX",
+            "=" * 70,
+            "",
+            f"Spec: {Path(matrix.spec_path).name}",
+            f"Scanned: {matrix.scan_timestamp[:19] if matrix.scan_timestamp else 'N/A'}",
+            "",
+            "─" * 70,
+            f"{'Requirement':<15} {'Status':<15} {'Tests':<10} {'Impl':<10} {'Description':<20}",
+            "─" * 70,
+        ]
+
+        status_icons = {
+            "complete": "✅",
+            "missing_test": "⚠️ ",
+            "missing_impl": "🔧",
+            "not_started": "❌"
+        }
+
+        for entry in matrix.entries:
+            status = status_icons.get(entry.status, "?")
+            desc = entry.requirement.text[:18] + ".." if len(entry.requirement.text) > 20 else entry.requirement.text
+            lines.append(
+                f"{entry.requirement.id:<15} {status} {entry.status:<12} "
+                f"{len(entry.tests):<10} {len(entry.implementations):<10} {desc:<20}"
+            )
+
+            # Show file references if present
+            if entry.tests:
+                for test in entry.tests[:2]:
+                    test_file = Path(test.file_path).name
+                    lines.append(f"  └─ Test: {test_file}:{test.line_number} ({test.annotation_type})")
+                if len(entry.tests) > 2:
+                    lines.append(f"  └─ ... and {len(entry.tests) - 2} more tests")
+
+            if entry.implementations:
+                for impl in entry.implementations[:2]:
+                    impl_file = Path(impl.file_path).name
+                    lines.append(f"  └─ Impl: {impl_file}:{impl.line_number} ({impl.function_name})")
+                if len(entry.implementations) > 2:
+                    lines.append(f"  └─ ... and {len(entry.implementations) - 2} more implementations")
+
+        lines.extend([
+            "",
+            "─" * 70,
+            "SUMMARY",
+            "─" * 70,
+            f"Total Requirements: {matrix.total_requirements}",
+            f"Fully Traced:       {matrix.complete_count} ({matrix.coverage_percent}%)",
+            f"Has Tests:          {matrix.tested_count} ({matrix.test_coverage_percent}%)",
+            f"Has Implementation: {matrix.implemented_count} ({matrix.impl_coverage_percent}%)",
+            "",
+        ])
+
+        # Status breakdown
+        by_status = {
+            "complete": len(matrix.get_by_status("complete")),
+            "missing_test": len(matrix.get_by_status("missing_test")),
+            "missing_impl": len(matrix.get_by_status("missing_impl")),
+            "not_started": len(matrix.get_by_status("not_started"))
+        }
+
+        lines.extend([
+            "Status Breakdown:",
+            f"  ✅ Complete:      {by_status['complete']}",
+            f"  ⚠️  Missing Test:  {by_status['missing_test']}",
+            f"  🔧 Missing Impl:  {by_status['missing_impl']}",
+            f"  ❌ Not Started:   {by_status['not_started']}",
+            "",
+            "=" * 70
+        ])
+
+        return "\n".join(lines)
+
+    def to_html(self, matrix: TraceabilityMatrix) -> str:
+        """Generate HTML visualization of traceability matrix."""
+        status_colors = {
+            "complete": "#22c55e",
+            "missing_test": "#eab308",
+            "missing_impl": "#3b82f6",
+            "not_started": "#ef4444"
+        }
+
+        rows_html = ""
+        for entry in matrix.entries:
+            color = status_colors.get(entry.status, "#888")
+            tests_html = "<br>".join(
+                f"<code>{Path(t.file_path).name}:{t.line_number}</code>"
+                for t in entry.tests[:3]
+            ) or "<em>None</em>"
+            impls_html = "<br>".join(
+                f"<code>{Path(i.file_path).name}:{i.line_number}</code>"
+                for i in entry.implementations[:3]
+            ) or "<em>None</em>"
+
+            rows_html += f"""
+            <tr>
+                <td><strong>{entry.requirement.id}</strong></td>
+                <td>{entry.requirement.text[:50]}...</td>
+                <td>{entry.requirement.priority}</td>
+                <td style="color: {color}; font-weight: bold;">{entry.status.replace('_', ' ').title()}</td>
+                <td>{tests_html}</td>
+                <td>{impls_html}</td>
+            </tr>
+            """
+
+        html = f"""<!DOCTYPE html>
+<html>
+<head>
+    <title>Traceability Matrix - {Path(matrix.spec_path).name}</title>
+    <style>
+        body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+               margin: 20px; background: #0f172a; color: #e2e8f0; }}
+        h1, h2 {{ color: #38bdf8; }}
+        .container {{ max-width: 1400px; margin: 0 auto; }}
+        .stats {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; margin: 20px 0; }}
+        .stat-card {{ background: #1e293b; padding: 20px; border-radius: 8px; text-align: center; }}
+        .stat-value {{ font-size: 2.5em; font-weight: bold; }}
+        .stat-label {{ color: #94a3b8; margin-top: 5px; }}
+        .complete {{ color: #22c55e; }}
+        .warning {{ color: #eab308; }}
+        .info {{ color: #3b82f6; }}
+        .error {{ color: #ef4444; }}
+        table {{ width: 100%; border-collapse: collapse; margin: 20px 0; background: #1e293b; }}
+        th {{ background: #334155; color: #38bdf8; padding: 12px; text-align: left; }}
+        td {{ padding: 12px; border-bottom: 1px solid #334155; vertical-align: top; }}
+        tr:hover {{ background: #334155; }}
+        code {{ background: #0f172a; padding: 2px 6px; border-radius: 4px; font-size: 0.85em; }}
+        .progress-bar {{ height: 8px; background: #334155; border-radius: 4px; overflow: hidden; }}
+        .progress-fill {{ height: 100%; transition: width 0.3s; }}
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>📋 Requirement Traceability Matrix</h1>
+        <p>Spec: <code>{matrix.spec_path}</code></p>
+        <p>Generated: {matrix.scan_timestamp[:19] if matrix.scan_timestamp else 'N/A'}</p>
+
+        <div class="stats">
+            <div class="stat-card">
+                <div class="stat-value">{matrix.total_requirements}</div>
+                <div class="stat-label">Total Requirements</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-value complete">{matrix.complete_count}</div>
+                <div class="stat-label">Fully Traced</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-value info">{matrix.tested_count}</div>
+                <div class="stat-label">Has Tests</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-value warning">{matrix.implemented_count}</div>
+                <div class="stat-label">Has Implementation</div>
+            </div>
+        </div>
+
+        <h2>Coverage Progress</h2>
+        <div style="margin: 20px 0;">
+            <p>Full Traceability: {matrix.coverage_percent}%</p>
+            <div class="progress-bar">
+                <div class="progress-fill complete" style="width: {matrix.coverage_percent}%; background: #22c55e;"></div>
+            </div>
+        </div>
+
+        <h2>Requirements</h2>
+        <table>
+            <tr>
+                <th>ID</th>
+                <th>Description</th>
+                <th>Priority</th>
+                <th>Status</th>
+                <th>Tests</th>
+                <th>Implementation</th>
+            </tr>
+            {rows_html}
+        </table>
+    </div>
+</body>
+</html>"""
+        return html
+
+    def to_markdown(self, matrix: TraceabilityMatrix) -> str:
+        """Generate Markdown report of traceability matrix."""
+        lines = [
+            f"# Traceability Matrix: {Path(matrix.spec_path).name}",
+            "",
+            f"> Generated: {matrix.scan_timestamp[:19] if matrix.scan_timestamp else 'N/A'}",
+            "",
+            "## Summary",
+            "",
+            "| Metric | Value |",
+            "|--------|-------|",
+            f"| Total Requirements | {matrix.total_requirements} |",
+            f"| Fully Traced | {matrix.complete_count} ({matrix.coverage_percent}%) |",
+            f"| Has Tests | {matrix.tested_count} ({matrix.test_coverage_percent}%) |",
+            f"| Has Implementation | {matrix.implemented_count} ({matrix.impl_coverage_percent}%) |",
+            "",
+            "## Requirements",
+            "",
+            "| ID | Description | Priority | Status | Tests | Impl |",
+            "|-----|-------------|----------|--------|-------|------|",
+        ]
+
+        status_icons = {
+            "complete": "✅",
+            "missing_test": "⚠️",
+            "missing_impl": "🔧",
+            "not_started": "❌"
+        }
+
+        for entry in matrix.entries:
+            icon = status_icons.get(entry.status, "?")
+            desc = entry.requirement.text[:30] + "..." if len(entry.requirement.text) > 30 else entry.requirement.text
+            lines.append(
+                f"| {entry.requirement.id} | {desc} | {entry.requirement.priority} | "
+                f"{icon} {entry.status} | {len(entry.tests)} | {len(entry.implementations)} |"
+            )
+
+        # Add details for incomplete requirements
+        incomplete = [e for e in matrix.entries if e.status != "complete"]
+        if incomplete:
+            lines.extend([
+                "",
+                "## Action Items",
+                ""
+            ])
+            for entry in incomplete:
+                lines.append(f"### {entry.requirement.id}: {entry.requirement.text[:50]}")
+                if entry.status == "missing_test":
+                    lines.append("- [ ] Add test with `@requirement " + entry.requirement.id + "`")
+                elif entry.status == "missing_impl":
+                    lines.append("- [ ] Add implementation with `@implements " + entry.requirement.id + "`")
+                else:
+                    lines.append("- [ ] Add test with `@requirement " + entry.requirement.id + "`")
+                    lines.append("- [ ] Add implementation with `@implements " + entry.requirement.id + "`")
+                lines.append("")
+
+        return "\n".join(lines)
+
+    def save_html(self, matrix: TraceabilityMatrix, output_path: Path) -> str:
+        """Save HTML report to file."""
+        html = self.to_html(matrix)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(html)
+        return str(output_path)
+
+
 class SDDFramework:
     """Main SDD automation framework."""
 
@@ -3146,6 +4207,26 @@ def main():
     waves_parser = subparsers.add_parser("waves", help="Show optimal execution order for specs")
     waves_parser.add_argument("--json", action="store_true", help="Output as JSON")
 
+    # trace command - trace requirements for a single spec
+    trace_parser = subparsers.add_parser("trace", help="Trace requirements from spec to tests to implementation")
+    trace_parser.add_argument("spec", help="Path to spec file")
+    trace_parser.add_argument("--json", action="store_true", help="Output as JSON")
+    trace_parser.add_argument("--html", action="store_true", help="Generate HTML report")
+    trace_parser.add_argument("--markdown", "--md", action="store_true", help="Output as Markdown")
+    trace_parser.add_argument("--verbose", "-v", action="store_true", help="Show detailed file references")
+
+    # trace-all command - trace all specs
+    trace_all_parser = subparsers.add_parser("trace-all", help="Trace requirements for all specs")
+    trace_all_parser.add_argument("--json", action="store_true", help="Output as JSON")
+    trace_all_parser.add_argument("--html", action="store_true", help="Generate HTML report")
+    trace_all_parser.add_argument("--verbose", "-v", action="store_true", help="Show all details")
+    trace_all_parser.add_argument("--min-coverage", type=int, default=0, help="Minimum coverage percent to pass")
+
+    # orphans command - find orphan code
+    orphans_parser = subparsers.add_parser("orphans", help="Find code with no traceability to specs")
+    orphans_parser.add_argument("--json", action="store_true", help="Output as JSON")
+    orphans_parser.add_argument("--verbose", "-v", action="store_true", help="Show context for each orphan")
+
     args = parser.parse_args()
 
     if not args.command:
@@ -3730,6 +4811,256 @@ def main():
 
         except Exception as e:
             print(f"Error: {e}")
+            sys.exit(1)
+
+    elif args.command == "trace":
+        try:
+            tracer = RequirementTracer(sdd.project_root)
+
+            # Find the spec path
+            spec_path = args.spec
+            if not Path(spec_path).exists():
+                # Try to find it in specs dir
+                matches = list(sdd.specs_dir.rglob(f"*{args.spec}*"))
+                if matches:
+                    spec_path = str(matches[0])
+                else:
+                    print(f"Error: Spec not found: {args.spec}")
+                    sys.exit(1)
+
+            matrix = tracer.build_matrix(spec_path)
+
+            if args.json:
+                print(json.dumps(matrix.to_dict(), indent=2))
+            elif args.html:
+                output_path = sdd.reports_dir / f"trace-{Path(spec_path).stem}.html"
+                saved = tracer.save_html(matrix, output_path)
+                print(f"✓ Traceability report saved to: {saved}")
+                print(f"  Open in browser: file://{saved}")
+            elif args.markdown:
+                print(tracer.to_markdown(matrix))
+            else:
+                print(tracer.to_ascii(matrix))
+
+            # Exit with error if coverage is 0 and there are requirements
+            if matrix.total_requirements > 0 and matrix.coverage_percent == 0:
+                sys.exit(1)
+
+        except Exception as e:
+            print(f"Error: {e}")
+            import traceback
+            traceback.print_exc()
+            sys.exit(1)
+
+    elif args.command == "trace-all":
+        try:
+            tracer = RequirementTracer(sdd.project_root)
+            matrices = tracer.build_matrix_all()
+
+            if not matrices:
+                print("No specs with requirements found.")
+                sys.exit(0)
+
+            if args.json:
+                output = {
+                    "summary": {
+                        "total_specs": len(matrices),
+                        "total_requirements": sum(m.total_requirements for m in matrices.values()),
+                        "fully_traced": sum(m.complete_count for m in matrices.values()),
+                        "average_coverage": round(
+                            sum(m.coverage_percent for m in matrices.values()) / len(matrices), 1
+                        ) if matrices else 0
+                    },
+                    "specs": {k: v.to_dict() for k, v in matrices.items()}
+                }
+                print(json.dumps(output, indent=2))
+            elif args.html:
+                # Generate combined HTML report
+                output_path = sdd.reports_dir / "trace-all.html"
+
+                # Build combined HTML
+                html_parts = ["""<!DOCTYPE html>
+<html>
+<head>
+    <title>Project Traceability Report</title>
+    <style>
+        body { font-family: -apple-system, sans-serif; margin: 20px; background: #0f172a; color: #e2e8f0; }
+        h1, h2, h3 { color: #38bdf8; }
+        .container { max-width: 1400px; margin: 0 auto; }
+        .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; margin: 20px 0; }
+        .stat-card { background: #1e293b; padding: 20px; border-radius: 8px; text-align: center; }
+        .stat-value { font-size: 2em; font-weight: bold; }
+        .complete { color: #22c55e; }
+        .warning { color: #eab308; }
+        .error { color: #ef4444; }
+        .spec-card { background: #1e293b; padding: 20px; border-radius: 8px; margin: 15px 0; }
+        .progress-bar { height: 10px; background: #334155; border-radius: 5px; margin: 10px 0; }
+        .progress-fill { height: 100%; border-radius: 5px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>📋 Project Traceability Report</h1>
+"""]
+                total_reqs = sum(m.total_requirements for m in matrices.values())
+                total_traced = sum(m.complete_count for m in matrices.values())
+                avg_coverage = round(sum(m.coverage_percent for m in matrices.values()) / len(matrices), 1)
+
+                html_parts.append(f"""
+        <div class="stats">
+            <div class="stat-card">
+                <div class="stat-value">{len(matrices)}</div>
+                <div>Specs</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-value">{total_reqs}</div>
+                <div>Requirements</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-value complete">{total_traced}</div>
+                <div>Fully Traced</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-value" style="color: {'#22c55e' if avg_coverage >= 80 else '#eab308' if avg_coverage >= 50 else '#ef4444'};">{avg_coverage}%</div>
+                <div>Avg Coverage</div>
+            </div>
+        </div>
+        <h2>Specs</h2>
+""")
+                for path, matrix in sorted(matrices.items(), key=lambda x: x[1].coverage_percent):
+                    color = '#22c55e' if matrix.coverage_percent >= 80 else '#eab308' if matrix.coverage_percent >= 50 else '#ef4444'
+                    html_parts.append(f"""
+        <div class="spec-card">
+            <h3>{Path(path).name}</h3>
+            <p>{matrix.total_requirements} requirements | {matrix.complete_count} traced ({matrix.coverage_percent}%)</p>
+            <div class="progress-bar">
+                <div class="progress-fill" style="width: {matrix.coverage_percent}%; background: {color};"></div>
+            </div>
+        </div>
+""")
+                html_parts.append("</div></body></html>")
+                output_path.write_text("".join(html_parts))
+                print(f"✓ Project traceability report saved to: {output_path}")
+                print(f"  Open in browser: file://{output_path}")
+            else:
+                print("\n" + "=" * 70)
+                print("PROJECT REQUIREMENT TRACEABILITY")
+                print("=" * 70)
+
+                total_reqs = sum(m.total_requirements for m in matrices.values())
+                total_traced = sum(m.complete_count for m in matrices.values())
+                total_tested = sum(m.tested_count for m in matrices.values())
+                total_impl = sum(m.implemented_count for m in matrices.values())
+
+                print(f"\n📊 Summary:")
+                print(f"   Specs analyzed: {len(matrices)}")
+                print(f"   Total requirements: {total_reqs}")
+                print(f"   Fully traced: {total_traced} ({round(total_traced/total_reqs*100, 1) if total_reqs else 0}%)")
+                print(f"   Has tests: {total_tested} ({round(total_tested/total_reqs*100, 1) if total_reqs else 0}%)")
+                print(f"   Has implementation: {total_impl} ({round(total_impl/total_reqs*100, 1) if total_reqs else 0}%)")
+                print()
+
+                # Sort by coverage (lowest first to highlight issues)
+                sorted_matrices = sorted(matrices.items(), key=lambda x: x[1].coverage_percent)
+
+                for path, matrix in sorted_matrices:
+                    icon = "✅" if matrix.coverage_percent == 100 else "⚠️ " if matrix.coverage_percent >= 50 else "❌"
+                    print(f"{icon} {Path(path).name}")
+                    print(f"   {matrix.complete_count}/{matrix.total_requirements} traced ({matrix.coverage_percent}%)")
+
+                    if args.verbose:
+                        for entry in matrix.entries:
+                            status_icon = {"complete": "✅", "missing_test": "⚠️ ", "missing_impl": "🔧", "not_started": "❌"}.get(entry.status, "?")
+                            print(f"      {status_icon} {entry.requirement.id}: {entry.status}")
+
+                    print()
+
+                # Overall health
+                avg_coverage = sum(m.coverage_percent for m in matrices.values()) / len(matrices)
+                health = "🟢 Healthy" if avg_coverage >= 80 else "🟡 Needs Attention" if avg_coverage >= 50 else "🔴 Critical"
+                print(f"Overall Health: {health} ({round(avg_coverage, 1)}% average coverage)")
+                print("\n" + "=" * 70)
+
+                # Exit with error if below threshold
+                if avg_coverage < args.min_coverage:
+                    print(f"\n❌ Coverage {round(avg_coverage, 1)}% is below minimum {args.min_coverage}%")
+                    sys.exit(1)
+
+        except Exception as e:
+            print(f"Error: {e}")
+            import traceback
+            traceback.print_exc()
+            sys.exit(1)
+
+    elif args.command == "orphans":
+        try:
+            tracer = RequirementTracer(sdd.project_root)
+            orphans = tracer.find_orphan_code()
+
+            total_orphans = sum(len(v) for v in orphans.values())
+
+            if args.json:
+                output = {
+                    "summary": {
+                        "total_orphans": total_orphans,
+                        "orphan_tests": len(orphans["orphan_tests"]),
+                        "orphan_impl": len(orphans["orphan_impl"]),
+                        "unknown_refs": len(orphans["unknown_refs"])
+                    },
+                    "orphans": {k: [o.to_dict() for o in v] for k, v in orphans.items()}
+                }
+                print(json.dumps(output, indent=2))
+            else:
+                print("\n" + "=" * 60)
+                print("ORPHAN CODE DETECTION")
+                print("=" * 60)
+
+                if total_orphans == 0:
+                    print("\n✅ No orphan code detected!")
+                    print("   All code has proper traceability to specs.")
+                else:
+                    print(f"\n⚠️  Found {total_orphans} potential issues:")
+
+                    if orphans["orphan_tests"]:
+                        print(f"\n📝 Test files without traceability ({len(orphans['orphan_tests'])}):")
+                        for orphan in orphans["orphan_tests"][:10]:
+                            print(f"   • {Path(orphan.file_path).name}")
+                            if args.verbose:
+                                print(f"     Reason: {orphan.reason}")
+                        if len(orphans["orphan_tests"]) > 10:
+                            print(f"   ... and {len(orphans['orphan_tests']) - 10} more")
+
+                    if orphans["orphan_impl"]:
+                        print(f"\n🔧 Implementation without traceability ({len(orphans['orphan_impl'])}):")
+                        for orphan in orphans["orphan_impl"][:10]:
+                            print(f"   • {Path(orphan.file_path).name}:{orphan.line_number}")
+                            if args.verbose:
+                                print(f"     Reason: {orphan.reason}")
+                        if len(orphans["orphan_impl"]) > 10:
+                            print(f"   ... and {len(orphans['orphan_impl']) - 10} more")
+
+                    if orphans["unknown_refs"]:
+                        print(f"\n❓ Unknown requirement references ({len(orphans['unknown_refs'])}):")
+                        for orphan in orphans["unknown_refs"][:10]:
+                            print(f"   • {orphan.name} in {Path(orphan.file_path).name}:{orphan.line_number}")
+                            if args.verbose:
+                                print(f"     Context: {orphan.context[:100]}...")
+                        if len(orphans["unknown_refs"]) > 10:
+                            print(f"   ... and {len(orphans['unknown_refs']) - 10} more")
+
+                    print("\n💡 Suggestions:")
+                    if orphans["orphan_tests"]:
+                        print("   • Add @spec or @requirement annotations to test files")
+                    if orphans["unknown_refs"]:
+                        print("   • Verify requirement IDs exist in specs")
+                        print("   • Remove references to deleted requirements")
+
+                print("\n" + "=" * 60)
+
+        except Exception as e:
+            print(f"Error: {e}")
+            import traceback
+            traceback.print_exc()
             sys.exit(1)
 
 

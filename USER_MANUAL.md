@@ -14,10 +14,11 @@
 8. [Task Decomposition](#task-decomposition)
 9. [Code Generation](#code-generation)
 10. [Validation & Coverage](#validation--coverage)
-11. [Integration with AI Assistants](#integration-with-ai-assistants)
-12. [Configuration](#configuration)
-13. [Troubleshooting](#troubleshooting)
-14. [Best Practices](#best-practices)
+11. [Requirement Traceability](#requirement-traceability)
+12. [Integration with AI Assistants](#integration-with-ai-assistants)
+13. [Configuration](#configuration)
+14. [Troubleshooting](#troubleshooting)
+15. [Best Practices](#best-practices)
 
 ---
 
@@ -756,6 +757,227 @@ Shows:
 - Implementation progress
 - Test coverage
 - Recent changes
+
+---
+
+## Requirement Traceability
+
+The Requirement Traceability feature tracks every requirement from its definition in a spec through to its tests and implementation. This creates a complete audit trail answering:
+
+- "Is REQ-001 implemented?"
+- "Is REQ-001 tested?"
+- "Which requirements have no tests?"
+- "What code has no spec reference?"
+
+### Tracing a Single Spec
+
+```bash
+python3 sdd.py trace specs/api/users.md
+```
+
+Output:
+```
+============================================================
+REQUIREMENT TRACEABILITY: users.md
+============================================================
+
+Summary:
+   Total Requirements: 6
+   Fully Traced: 5 (83.3%)
+   Has Tests: 6 (100.0%)
+   Has Implementation: 5 (83.3%)
+
+Requirements:
+┌─────────┬──────────────────────────────┬──────────┬────────────────┬───────┬──────┐
+│ ID      │ Description                  │ Priority │ Status         │ Tests │ Impl │
+├─────────┼──────────────────────────────┼──────────┼────────────────┼───────┼──────┤
+│ REQ-001 │ POST /api/users creates user │ Must     │ ✅ complete    │ 3     │ 2    │
+│ REQ-002 │ GET /api/users/:id returns   │ Must     │ ✅ complete    │ 2     │ 1    │
+│ REQ-003 │ PUT /api/users/:id updates   │ Should   │ ⚠️ missing_impl │ 2     │ 0    │
+│ REQ-004 │ DELETE /api/users/:id        │ Should   │ ✅ complete    │ 1     │ 1    │
+│ REQ-005 │ GET /api/users lists users   │ Could    │ ✅ complete    │ 2     │ 2    │
+│ REQ-006 │ All endpoints return errors  │ Must     │ ✅ complete    │ 4     │ 2    │
+└─────────┴──────────────────────────────┴──────────┴────────────────┴───────┴──────┘
+```
+
+### Status Meanings
+
+| Status | Description |
+|--------|-------------|
+| ✅ complete | Has both tests AND implementation |
+| ⚠️ missing_test | Has implementation but no tests |
+| ⚠️ missing_impl | Has tests but no implementation |
+| ❌ not_started | No tests or implementation found |
+
+### Output Formats
+
+The trace command supports multiple output formats:
+
+```bash
+# ASCII table (default)
+python3 sdd.py trace specs/api/users.md
+
+# HTML report (interactive)
+python3 sdd.py trace specs/api/users.md --html
+# Saves to: .sdd/reports/trace-users.html
+
+# JSON (for CI/CD integration)
+python3 sdd.py trace specs/api/users.md --json
+
+# Markdown table
+python3 sdd.py trace specs/api/users.md --md
+```
+
+### Project-Wide Traceability
+
+```bash
+python3 sdd.py trace-all
+```
+
+Output:
+```
+======================================================================
+PROJECT REQUIREMENT TRACEABILITY
+======================================================================
+
+📊 Summary:
+   Specs analyzed: 8
+   Total requirements: 52
+   Fully traced: 48 (92.3%)
+   Has tests: 50 (96.2%)
+   Has implementation: 48 (92.3%)
+
+✅ user.md - 7/7 traced (100.0%)
+✅ authentication.md - 11/11 traced (100.0%)
+⚠️ users.md - 5/6 traced (83.3%)
+✅ orders.md - 9/9 traced (100.0%)
+⚠️ products.md - 8/10 traced (80.0%)
+✅ config.md - 5/5 traced (100.0%)
+✅ errors.md - 3/3 traced (100.0%)
+
+Overall Health: 🟡 Warning (92.3% average coverage)
+======================================================================
+```
+
+```bash
+# Generate project-wide HTML report
+python3 sdd.py trace-all --html
+# Saves to: .sdd/reports/trace-all.html
+```
+
+### Finding Orphan Code
+
+Orphan code is code that exists without any spec reference. This indicates either:
+- Code that should be removed
+- Code that needs a spec
+- Missing traceability annotations
+
+```bash
+python3 sdd.py orphans
+```
+
+Output:
+```
+============================================================
+ORPHAN CODE DETECTION
+============================================================
+
+⚠️  Found orphan code files:
+
+Tests without spec references:
+├── tests/unit/utils.test.ts
+│   └── Lines: 15, 42, 78
+└── tests/e2e/helpers.test.ts
+    └── Lines: 23
+
+Source without spec references:
+├── src/utils/helpers.ts
+│   └── Lines: 10, 45
+└── src/services/legacy.ts
+    └── Lines: 8, 22, 56
+
+Suggestion: Add @spec annotations to link to relevant specs
+============================================================
+```
+
+### Annotation Formats
+
+The tracer recognizes several annotation formats in code:
+
+#### Test Files
+
+```typescript
+/**
+ * @spec specs/api/users.md
+ * @requirement REQ-001
+ * @requirement REQ-002
+ */
+describe('User API', () => {
+  it('REQ-001: creates user with valid email', () => {
+    // test code
+  });
+});
+```
+
+```python
+"""
+@spec specs/models/user.md
+@requirement REQ-001
+"""
+class TestUserModel:
+    def test_req_001_valid_email(self):
+        # test code
+        pass
+```
+
+#### Implementation Files
+
+```typescript
+/**
+ * @implements REQ-001
+ * @spec specs/api/users.md
+ */
+export async function createUser(data: CreateUserDTO): Promise<User> {
+  // implementation
+}
+```
+
+```python
+def create_user(email: str, password: str) -> User:
+    """
+    @implements REQ-001
+    @spec specs/api/users.md
+    """
+    # implementation
+```
+
+### Integration with CI/CD
+
+Use the `--json` output for CI/CD gates:
+
+```bash
+# In your CI pipeline
+result=$(python3 sdd.py trace-all --json)
+coverage=$(echo "$result" | jq '.summary.coverage_percent')
+
+if (( $(echo "$coverage < 80" | bc -l) )); then
+  echo "Traceability coverage below 80%"
+  exit 1
+fi
+```
+
+Example GitHub Actions workflow:
+
+```yaml
+- name: Check Requirement Traceability
+  run: |
+    python3 sdd.py trace-all --json > trace.json
+    coverage=$(jq '.summary.coverage_percent' trace.json)
+    if [ $(echo "$coverage < 80" | bc) -eq 1 ]; then
+      echo "::error::Traceability coverage is ${coverage}%, minimum is 80%"
+      exit 1
+    fi
+```
 
 ---
 

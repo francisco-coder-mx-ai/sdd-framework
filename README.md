@@ -28,6 +28,8 @@ SDD:          Spec → Tests → Code → Validate (order)
 | **Wave Execution** | Optimal parallel execution ordering using topological sort |
 | **Task Decomposition** | Breaks specs into parallelizable implementation tasks |
 | **Coverage Tracking** | Maps requirements to tests and implementation |
+| **Requirement Traceability** | Tracks requirements from spec → tests → code with full matrix |
+| **Orphan Detection** | Finds code without spec references |
 | **Metrics & Logging** | Execution tracking and reporting |
 
 ## Quick Start
@@ -108,6 +110,18 @@ your-project/
 | `deps --json` | Output JSON for programmatic use |
 | `impact <spec>` | Analyze impact of changing a spec |
 | `waves` | Show optimal execution order by waves |
+
+### Requirement Traceability
+
+| Command | Description |
+|---------|-------------|
+| `trace <spec>` | Trace requirements from spec to tests and implementation |
+| `trace <spec> --html` | Generate interactive HTML traceability report |
+| `trace <spec> --json` | Output JSON for programmatic use |
+| `trace <spec> --md` | Output markdown table format |
+| `trace-all` | Trace all specs in project with summary |
+| `trace-all --html` | Generate project-wide HTML traceability report |
+| `orphans` | Find code files without spec traceability |
 
 ### Code Generation
 
@@ -260,6 +274,118 @@ Wave 3 (1 serial):
 ✓ No circular dependencies
 ```
 
+## Requirement Traceability
+
+Track requirements from specification through tests to implementation:
+
+```bash
+# Trace a single spec
+python3 sdd.py trace specs/api/users.md
+```
+```
+============================================================
+REQUIREMENT TRACEABILITY: users.md
+============================================================
+
+Summary:
+   Total Requirements: 6
+   Fully Traced: 6 (100.0%)
+   Has Tests: 6 (100.0%)
+   Has Implementation: 6 (100.0%)
+
+Requirements:
+┌─────────┬──────────────────────────────┬──────────┬────────────┬───────┬──────┐
+│ ID      │ Description                  │ Priority │ Status     │ Tests │ Impl │
+├─────────┼──────────────────────────────┼──────────┼────────────┼───────┼──────┤
+│ REQ-001 │ POST /api/users creates user │ Must     │ ✅ complete │ 3     │ 2    │
+│ REQ-002 │ GET /api/users/:id returns   │ Must     │ ✅ complete │ 2     │ 1    │
+│ REQ-003 │ PUT /api/users/:id updates   │ Should   │ ⚠️ missing_test │ 0  │ 1    │
+└─────────┴──────────────────────────────┴──────────┴────────────┴───────┴──────┘
+```
+
+```bash
+# Generate HTML report
+python3 sdd.py trace specs/api/users.md --html
+# Saves to: .sdd/reports/trace-users.html
+```
+
+```bash
+# Trace all specs in project
+python3 sdd.py trace-all
+```
+```
+======================================================================
+PROJECT REQUIREMENT TRACEABILITY
+======================================================================
+
+📊 Summary:
+   Specs analyzed: 5
+   Total requirements: 44
+   Fully traced: 44 (100.0%)
+   Has tests: 44 (100.0%)
+   Has implementation: 44 (100.0%)
+
+✅ OVERVIEW.md - 9/9 traced (100.0%)
+✅ analytics.md - 11/11 traced (100.0%)
+✅ short-url.md - 7/7 traced (100.0%)
+✅ urls.md - 6/6 traced (100.0%)
+
+Overall Health: 🟢 Healthy (100.0% average coverage)
+======================================================================
+```
+
+```bash
+# Find orphan code (no spec references)
+python3 sdd.py orphans
+```
+```
+============================================================
+ORPHAN CODE DETECTION
+============================================================
+
+⚠️  Found orphan code files:
+
+Tests without spec references:
+├── tests/unit/utils.test.ts
+│   └── Lines: 15, 42, 78
+└── tests/e2e/helpers.test.ts
+    └── Lines: 23
+
+Source without spec references:
+├── src/utils/helpers.ts
+│   └── Lines: 10, 45
+└── src/services/legacy.ts
+    └── Lines: 8, 22, 56
+
+Suggestion: Add @spec annotations to link to relevant specs
+============================================================
+```
+
+### Annotation Formats
+
+The tracer recognizes these annotation formats:
+
+**In test files:**
+```typescript
+/**
+ * @spec specs/api/users.md
+ * @requirement REQ-001
+ */
+describe('User creation', () => { ... });
+
+// Or in describe names
+describe('REQ-001: User creation works', () => { ... });
+```
+
+**In implementation files:**
+```typescript
+/**
+ * @implements REQ-001
+ * @spec specs/api/users.md
+ */
+export function createUser() { ... }
+```
+
 ## Spec Format
 
 Every spec follows this structure:
@@ -379,6 +505,7 @@ MIT License
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 1.2.0 | 2026-01-09 | Added requirement traceability matrix (trace, trace-all, orphans), multi-format output |
 | 1.1.0 | 2025-01-09 | Added spec linting (15 rules), dependency graph, impact analysis, wave execution |
 | 1.0.0 | 2025-01-09 | Initial release with task decomposition, auto-execute, coverage tracking |
 

@@ -208,6 +208,9 @@ python3 sdd.py auto-execute specs/api/users.md
 | Execution waves | `python3 sdd.py waves` |
 | Generate tasks | `python3 sdd.py decompose <spec>` |
 | Auto implement | `python3 sdd.py auto-execute <spec>` |
+| Trace requirements | `python3 sdd.py trace <spec>` |
+| Trace all specs | `python3 sdd.py trace-all` |
+| Find orphan code | `python3 sdd.py orphans` |
 | Check coverage | `python3 sdd.py coverage` |
 | Full validation | `python3 sdd.py full-check` |
 
