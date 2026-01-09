@@ -16,6 +16,7 @@ import re
 import subprocess
 import argparse
 import time
+import random
 from pathlib import Path
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple, Any
@@ -1224,7 +1225,17 @@ class SpecLinter:
                 score=0
             )
 
-        content = path.read_text()
+        try:
+            content = path.read_text()
+        except UnicodeDecodeError:
+            return LintResult(
+                spec_path=spec_path,
+                valid=False,
+                errors=[LintIssue("error", "SPEC-000", f"Cannot read file (binary or invalid encoding): {spec_path}")],
+                warnings=[],
+                info=[],
+                score=0
+            )
         lines = content.split("\n")
 
         errors: List[LintIssue] = []
@@ -3118,8 +3129,21 @@ class SDDFramework:
         self.reports_dir = self.sdd_dir / "reports"
 
         # Ensure directories exist
-        for d in [self.prompts_dir, self.logs_dir, self.state_dir, self.reports_dir]:
-            d.mkdir(parents=True, exist_ok=True)
+        try:
+            # Check if .sdd exists but is a file
+            if self.sdd_dir.exists() and not self.sdd_dir.is_dir():
+                print(f"Error: '{self.sdd_dir}' exists but is not a directory")
+                print("  Please remove or rename it to use SDD.")
+                sys.exit(1)
+            for d in [self.prompts_dir, self.logs_dir, self.state_dir, self.reports_dir]:
+                d.mkdir(parents=True, exist_ok=True)
+        except PermissionError:
+            print(f"Error: Permission denied creating directories in '{self.sdd_dir}'")
+            print("  Check directory permissions.")
+            sys.exit(1)
+        except Exception as e:
+            print(f"Error: Could not create SDD directories: {e}")
+            sys.exit(1)
 
         # Current execution context
         self.logger: Optional[ExecutionLogger] = None
@@ -3153,15 +3177,27 @@ class SDDFramework:
             }
         }
         if config_path.exists():
-            with open(config_path) as f:
-                user_config = json.load(f)
-                # Deep merge user config into defaults
-                self._deep_merge(default_config, user_config)
+            try:
+                with open(config_path) as f:
+                    user_config = json.load(f)
+                    # Deep merge user config into defaults
+                    self._deep_merge(default_config, user_config)
+            except json.JSONDecodeError as e:
+                print(f"Warning: Invalid JSON in sdd.config.json: {e}")
+                print("  Using default configuration.")
+            except Exception as e:
+                print(f"Warning: Could not load sdd.config.json: {e}")
+                print("  Using default configuration.")
         return default_config
 
     def _deep_merge(self, base: Dict, override: Dict):
         """Deep merge override into base dict."""
+        if override is None:
+            return
         for key, value in override.items():
+            if value is None:
+                # Skip null values to preserve defaults
+                continue
             if key in base and isinstance(base[key], dict) and isinstance(value, dict):
                 self._deep_merge(base[key], value)
             else:
@@ -3172,8 +3208,11 @@ class SDDFramework:
     # =========================================================================
 
     def _generate_execution_id(self) -> str:
-        """Generate unique execution ID."""
-        return datetime.now().strftime("%Y%m%d-%H%M%S")
+        """Generate unique execution ID with microsecond precision and random suffix."""
+        # Combine timestamp with random suffix to ensure uniqueness even in concurrent scenarios
+        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        random_suffix = random.randint(1000, 9999)
+        return f"{timestamp}-{random_suffix}"
 
     def save_state(self, state: ExecutionState):
         """Save execution state for resumption."""
@@ -3189,24 +3228,38 @@ class SDDFramework:
         state_file = self.state_dir / f"{execution_id}.state.json"
         if not state_file.exists():
             return None
-        with open(state_file) as f:
-            data = json.load(f)
-        return ExecutionState(**data)
+        try:
+            with open(state_file) as f:
+                data = json.load(f)
+            return ExecutionState(**data)
+        except json.JSONDecodeError:
+            print(f"Error: State file is corrupted: {state_file.name}")
+            return None
+        except (KeyError, TypeError) as e:
+            print(f"Error: Invalid state file format: {e}")
+            return None
 
     def list_resumable_executions(self) -> List[Dict]:
         """List all resumable executions."""
         executions = []
         for state_file in self.state_dir.glob("*.state.json"):
-            with open(state_file) as f:
-                data = json.load(f)
-            if data.get("can_resume") and data.get("status") not in ["completed", "failed"]:
-                executions.append({
-                    "execution_id": data["execution_id"],
-                    "feature": data["feature_name"],
-                    "status": data["status"],
-                    "current_wave": data["current_wave"],
-                    "updated_at": data["updated_at"]
-                })
+            try:
+                with open(state_file) as f:
+                    data = json.load(f)
+                if data.get("can_resume") and data.get("status") not in ["completed", "failed"]:
+                    executions.append({
+                        "execution_id": data["execution_id"],
+                        "feature": data["feature_name"],
+                        "status": data["status"],
+                        "current_wave": data["current_wave"],
+                        "updated_at": data["updated_at"]
+                    })
+            except json.JSONDecodeError:
+                print(f"Warning: Corrupted state file: {state_file.name} (skipping)")
+            except KeyError as e:
+                print(f"Warning: Invalid state file {state_file.name}: missing {e} (skipping)")
+            except Exception as e:
+                print(f"Warning: Could not read state file {state_file.name}: {e} (skipping)")
         return sorted(executions, key=lambda x: x["updated_at"], reverse=True)
 
     # =========================================================================
@@ -3545,10 +3598,37 @@ Generated: {datetime.now().isoformat()}
 
         return execution_id
 
+    def resume_execution_from_disk(self) -> Optional[str]:
+        """Resume the most recent in-progress execution from disk."""
+        executions = self.list_resumable_executions()
+        if not executions:
+            return None
+
+        latest = executions[0]
+        execution_id = latest["execution_id"]
+
+        # Load state
+        self.current_state = self.load_state(execution_id)
+
+        # Reinitialize logger
+        self.logger = ExecutionLogger(self.logs_dir, execution_id)
+
+        # Initialize metrics from state
+        self.current_metrics = ExecutionMetrics(
+            feature_name=self.current_state.feature_name,
+            spec_path=self.current_state.spec_path,
+            start_time=self.current_state.created_at
+        )
+
+        return execution_id
+
     def end_execution(self, success: bool = True) -> Dict:
         """End execution and generate reports."""
+        # Try to resume from disk if no active execution
         if not self.current_metrics or not self.logger:
-            return {"error": "No active execution"}
+            execution_id = self.resume_execution_from_disk()
+            if not execution_id:
+                return {"error": "No active execution"}
 
         self.current_metrics.end_time = datetime.now().isoformat()
         self.current_metrics.total_duration_seconds = sum(
@@ -4181,7 +4261,8 @@ Create the implementation files and confirm all tests pass.
 
         # Check project templates first, then framework templates
         if not template_path.exists():
-            framework_templates = Path(__file__).parent.parent / "templates" / "specs"
+            # Path: sdd.py -> scripts/ -> templates/ -> specs/
+            framework_templates = Path(__file__).parent.parent / "specs"
             template_path = framework_templates / template_map[spec_type]
 
         if not template_path.exists():
@@ -4832,7 +4913,7 @@ For each wave, launch ALL tasks in parallel using multiple Task tool calls in a 
 
 For Wave N, send a message like:
 ```
-I'm executing Wave N with {len(tasks)} parallel agents:
+I'm executing Wave N with [count] parallel agents:
 
 <Task tool call for TASK-XXX>
 <Task tool call for TASK-YYY>
@@ -4991,6 +5072,7 @@ def main():
     report_parser.add_argument("--execution-id", help="Execution ID (default: latest)")
     report_parser.add_argument("--format", choices=["html", "md"], default="html", help="Report format")
     report_parser.add_argument("--list", action="store_true", help="List available reports")
+    report_parser.add_argument("--latest", action="store_true", help="Show the latest report")
 
     # init command - full project initialization
     init_parser = subparsers.add_parser("init", help="Initialize SDD in current directory")
@@ -5004,6 +5086,15 @@ def main():
 
     # status command
     subparsers.add_parser("status", help="Show SDD project status")
+
+    # execution tracking commands
+    start_exec_parser = subparsers.add_parser("start-execution", help="Start tracking an execution session")
+    start_exec_parser.add_argument("spec", help="Path to spec being implemented")
+    start_exec_parser.add_argument("--name", help="Feature name (default: spec filename)")
+
+    end_exec_parser = subparsers.add_parser("end-execution", help="End the current execution session")
+    end_exec_parser.add_argument("--success", action="store_true", default=True, help="Mark as successful (default)")
+    end_exec_parser.add_argument("--failed", action="store_true", help="Mark as failed")
 
     # spec-coverage command
     coverage_parser = subparsers.add_parser("spec-coverage", help="Analyze requirement coverage for a spec")
@@ -5062,6 +5153,7 @@ def main():
     orphans_parser.add_argument("--json", action="store_true", help="Output as JSON")
     orphans_parser.add_argument("--verbose", "-v", action="store_true", help="Show context for each orphan")
     orphans_parser.add_argument("--fail", action="store_true", help="Exit with error if orphans found")
+    orphans_parser.add_argument("--include-tests", action="store_true", help="Include test files in orphan detection")
 
     # ci-check command - run all CI checks
     ci_check_parser = subparsers.add_parser("ci-check", help="Run all CI/CD checks (lint, trace, deps)")
@@ -5076,6 +5168,8 @@ def main():
     ci_check_parser.add_argument("--json", action="store_true", help="Output as JSON")
     ci_check_parser.add_argument("--junit", action="store_true",
                                   help="Output as JUnit XML (for CI test results)")
+    ci_check_parser.add_argument("--strict", action="store_true",
+                                  help="Strict mode: higher thresholds (lint=90, coverage=95)")
 
     # ci-setup command - set up CI/CD templates
     ci_setup_parser = subparsers.add_parser("ci-setup", help="Set up CI/CD integration")
@@ -5137,6 +5231,10 @@ def main():
             sys.exit(1)
 
     elif args.command == "validate-spec":
+        spec_path = Path(args.path)
+        if not spec_path.exists():
+            print(f"Error: Spec file not found: {args.path}")
+            sys.exit(1)
         result = sdd.validate_spec(args.path)
         print(f"\nSpec: {args.path}")
         print(f"Valid: {result.valid}")
@@ -5152,6 +5250,8 @@ def main():
             print(f"\nRequirements ({len(result.requirements)}):")
             for r in result.requirements:
                 print(f"  - {r.id}: {r.text[:50]}...")
+        if not result.valid:
+            sys.exit(1)
 
     elif args.command == "validate-all":
         results = sdd.validate_all_specs()
@@ -5181,8 +5281,17 @@ def main():
             sys.exit(1)
 
     elif args.command == "validate":
+        spec_path = Path(args.spec)
+        if not spec_path.exists():
+            print(f"Error: Spec file not found: {args.spec}")
+            sys.exit(1)
+        if spec_path.is_dir():
+            print(f"Error: '{args.spec}' is a directory, not a spec file")
+            sys.exit(1)
         result = sdd.validate_implementation(args.spec)
         print(json.dumps(result, indent=2))
+        if not result.get("valid", True):
+            sys.exit(1)
 
     elif args.command == "coverage":
         report = sdd.coverage_report()
@@ -5345,6 +5454,20 @@ def main():
                     print(f"  {r.name}")
             else:
                 print("No reports found.")
+        elif args.latest:
+            # Show the latest report
+            reports = sorted(sdd.reports_dir.glob(f"report-*.{args.format}"), key=lambda x: x.stat().st_mtime, reverse=True)
+            if reports:
+                print(f"\nLatest report: {reports[0]}")
+                with open(reports[0]) as f:
+                    content = f.read()
+                    # For markdown, print directly; for HTML, show path
+                    if args.format == "md":
+                        print(content)
+                    else:
+                        print(f"Open in browser: file://{reports[0]}")
+            else:
+                print("No reports found. Reports are generated after execution.")
         else:
             # Find or generate report
             reports = sorted(sdd.reports_dir.glob(f"report-*.{args.format}"), key=lambda x: x.stat().st_mtime, reverse=True)
@@ -5931,8 +6054,11 @@ Get {{RESOURCE_NAME}} by ID.
             if count > 0:
                 print(f"  - {subdir}/: {count}")
 
-        # Tests
-        test_files = list(sdd.tests_dir.rglob("*.test.ts"))
+        # Tests - use detected test runner patterns
+        test_patterns = sdd._get_test_patterns()
+        test_files = []
+        for pattern in test_patterns:
+            test_files.extend(list(sdd.tests_dir.rglob(pattern)))
         print(f"\nTests: {len(test_files)} files")
 
         # Recent executions
@@ -5954,8 +6080,41 @@ Get {{RESOURCE_NAME}} by ID.
 
         print("\n" + "=" * 60)
 
+    elif args.command == "start-execution":
+        spec_path = Path(args.spec)
+        if not spec_path.exists():
+            print(f"Error: Spec file not found: {args.spec}")
+            sys.exit(1)
+        feature_name = args.name or spec_path.stem.replace("-", " ").title()
+        execution_id = sdd.start_execution(feature_name, str(spec_path))
+        print(f"\n✓ Execution started")
+        print(f"  ID: {execution_id}")
+        print(f"  Feature: {feature_name}")
+        print(f"  Spec: {spec_path}")
+        print(f"\n  Logs: .sdd/logs/execution-{execution_id}.log")
+        print(f"  State: .sdd/state/{execution_id}.state.json")
+        print(f"\n  When done, run: python3 sdd.py end-execution")
+
+    elif args.command == "end-execution":
+        success = not args.failed
+        result = sdd.end_execution(success=success)
+        if "error" in result:
+            print(f"Error: {result['error']}")
+            print("  Hint: Start an execution first with: python3 sdd.py start-execution <spec>")
+            sys.exit(1)
+        status = "✓ completed" if success else "✗ failed"
+        print(f"\n{status.upper()}")
+        if result.get("html_report"):
+            print(f"  Report: {result['html_report']}")
+        if result.get("changelog"):
+            print(f"  Changelog: {result['changelog']}")
+
     elif args.command == "spec-coverage":
         try:
+            spec_path = Path(args.spec)
+            if not spec_path.exists():
+                print(f"Error: Spec file not found: {args.spec}")
+                sys.exit(1)
             result = sdd.analyze_spec_coverage(args.spec)
 
             if args.json:
@@ -6120,13 +6279,14 @@ Get {{RESOURCE_NAME}} by ID.
     elif args.command == "deps":
         try:
             graph = DependencyGraph(sdd.specs_dir)
+            cycles = graph.detect_circular_dependencies()
 
             if args.json:
                 output = {
                     "nodes": {p: n.to_dict() for p, n in graph.nodes.items()},
                     "edges": [{"from": e.from_spec, "to": e.to_spec, "type": e.edge_type} for e in graph.edges],
                     "waves": [[Path(p).stem for p in w] for w in graph.get_execution_order()],
-                    "cycles": graph.detect_circular_dependencies()
+                    "cycles": cycles
                 }
                 print(json.dumps(output, indent=2))
             elif args.mermaid:
@@ -6138,6 +6298,10 @@ Get {{RESOURCE_NAME}} by ID.
                 print(f"  Open in browser: file://{saved}")
             else:
                 print(graph.to_ascii())
+
+            # Exit with error if circular dependencies found
+            if cycles:
+                sys.exit(1)
 
         except Exception as e:
             print(f"Error: {e}")
@@ -6512,6 +6676,11 @@ Get {{RESOURCE_NAME}} by ID.
         try:
             results: List[CICheckResult] = []
             all_passed = True
+
+            # Apply strict mode thresholds if enabled
+            if args.strict:
+                args.lint_threshold = max(args.lint_threshold, 90)
+                args.coverage_threshold = max(args.coverage_threshold, 95)
 
             # Only show groups in non-JSON/JUnit mode
             show_groups = not (args.json or args.junit)
