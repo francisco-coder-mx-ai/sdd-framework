@@ -766,6 +766,8 @@ MIT License
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 1.7.0 | 2026-01-09 | PyPI package (`pip install sdd-framework`), CI/CD pipelines (GitHub Actions, GitLab CI), thread-safe MCP server |
+| 1.6.1 | 2026-01-09 | URL Shortener E2E integration test (11 phases, 56 checks) |
 | 1.6.0 | 2026-01-09 | Added MCP Server for Claude integration (14 tools), structured Pydantic responses |
 | 1.5.1 | 2026-01-09 | Bug fixes for state corruption, config handling, concurrent operations |
 | 1.5.0 | 2026-01-09 | Added `init` command, configurable test runners (npm/pytest/go/cargo), comprehensive regression tests |

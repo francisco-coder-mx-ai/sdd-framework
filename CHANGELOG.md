@@ -9,20 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **PyPI Package** - Install via `pip install sdd-framework`
-- **GitHub Actions CI/CD** - Automated testing on every commit
-- **GitLab CI Configuration** - Full CI/CD pipeline
+- **GitLab CI Configuration** - Full CI/CD pipeline with coverage reporting
+- **Coverage Reporting** - pytest-cov integration with Cobertura XML output
+- **Shared Test Utilities** - `test_utils.py` with `TestResult`, `create_test_project()` helpers
 - **Makefile** - Development commands (`make test`, `make build`, etc.)
 - **Structured Logging** - New logging module with CI-friendly formatters
 - **CONTRIBUTING.md** - Contribution guidelines
+- **Configurable Thresholds** - Impact and CI thresholds via `sdd.config.json`
 
 ### Changed
 - **Thread-safe MCP Server** - Uses lock-protected context manager for working directory changes
 - Reorganized package structure under `src/sdd/`
 - Updated installation instructions for pip install
+- Unified test result tracking across all test files
 
 ### Fixed
 - **Thread Safety** - MCP server now safe for concurrent operations on different projects
+- **Circular Import** - Fixed `src/sdd/__init__.py` using importlib to load bundled module
+- **CWD Restoration** - All tests now use try/finally to restore working directory
 - Removed 15 direct `os.chdir()` calls in MCP server
+- Replaced bare `except:` with `except Exception:`
+- Fixed unused exception variables in error handlers
 
 ## [1.6.1] - 2026-01-09
 
