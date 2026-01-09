@@ -647,8 +647,11 @@ def sdd_impact(working_dir: str, spec_path: str) -> ImpactOutput:
         sdd = SDDFramework()
         graph = DependencyGraph(sdd.specs_dir)
 
+        # Convert to absolute path (graph stores nodes by absolute path)
+        abs_spec_path = str((Path(working_dir) / spec_path).resolve())
+
         # Get direct dependents
-        direct = graph.get_dependents(spec_path)
+        direct = graph.get_dependents(abs_spec_path)
 
         # Get transitive dependents
         transitive = set()
@@ -720,8 +723,8 @@ def sdd_trace(working_dir: str, spec_path: str) -> TraceOutput:
 
         for entry in matrix.entries:
             req_id = entry.requirement.id
-            test_cov[req_id] = [t.file for t in entry.tests]
-            impl_cov[req_id] = [i.file for i in entry.implementations]
+            test_cov[req_id] = [t.file_path for t in entry.tests]
+            impl_cov[req_id] = [i.file_path for i in entry.implementations]
 
         return TraceOutput(
             spec=spec_path,

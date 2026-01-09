@@ -605,6 +605,48 @@ The `CLAUDE.md` file instructs AI assistants to:
 4. **Add traceability** - Links code to requirements
 5. **Run validation** - Full check before completion
 
+## MCP Server for AI Integration
+
+The SDD Framework includes an MCP (Model Context Protocol) server that exposes all SDD tools for use with Claude and other AI assistants.
+
+### Quick Setup
+
+```bash
+# Install dependencies
+pip install mcp pydantic
+
+# Configure Claude Code (~/.config/claude-code/settings.json):
+{
+  "mcpServers": {
+    "sdd": {
+      "command": "python3",
+      "args": ["/path/to/sdd-framework/mcp-server/sdd_mcp_server.py"]
+    }
+  }
+}
+```
+
+### Available MCP Tools
+
+| Tool | Description |
+|------|-------------|
+| `sdd_init` | Initialize SDD in a project |
+| `sdd_status` | Get project status |
+| `sdd_new_spec` | Create spec from template |
+| `sdd_lint` | Lint a single spec |
+| `sdd_lint_all` | Lint all specs |
+| `sdd_deps` | Show dependency graph |
+| `sdd_waves` | Calculate execution waves |
+| `sdd_impact` | Analyze change impact |
+| `sdd_trace` | Trace requirements |
+| `sdd_decompose` | Decompose spec to tasks |
+| `sdd_generate_tests` | Generate test prompt |
+| `sdd_generate_impl` | Generate implementation prompt |
+| `sdd_ci_check` | Run CI checks |
+| `sdd_validate` | Validate implementation |
+
+See [mcp-server/README.md](mcp-server/README.md) for detailed documentation.
+
 ## Workflow Example
 
 ```bash
@@ -690,12 +732,16 @@ MIT License
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 1.6.0 | 2026-01-09 | Added MCP Server for Claude integration (14 tools), structured Pydantic responses |
+| 1.5.1 | 2026-01-09 | Bug fixes for state corruption, config handling, concurrent operations |
 | 1.5.0 | 2026-01-09 | Added `init` command, configurable test runners (npm/pytest/go/cargo), comprehensive regression tests |
 | 1.4.0 | 2026-01-09 | Added Watch Mode with real-time spec monitoring, file watching with polling fallback, debouncing |
 | 1.3.0 | 2026-01-09 | Added CI/CD Integration Kit (ci-check, ci-setup), GitHub/GitLab templates, pre-commit hooks |
 | 1.2.0 | 2026-01-09 | Added requirement traceability matrix (trace, trace-all, orphans), multi-format output |
 | 1.1.0 | 2025-01-09 | Added spec linting (15 rules), dependency graph, impact analysis, wave execution |
 | 1.0.0 | 2025-01-09 | Initial release with task decomposition, auto-execute, coverage tracking |
+
+See [CHANGELOG.md](CHANGELOG.md) for detailed release notes.
 
 ---
 

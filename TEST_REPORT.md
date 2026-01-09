@@ -10,10 +10,10 @@
 
 | Metric | Value |
 |--------|-------|
-| **Total Tests** | 102 |
-| **Passed** | 102 |
+| **Total Tests** | 122 |
+| **Passed** | 122 |
 | **Failed** | 0 |
-| **Coverage** | Core functionality + Edge cases + MCP Server |
+| **Coverage** | Core functionality + Edge cases + MCP Server + Critical gaps |
 
 The SDD Framework has undergone comprehensive testing including unit tests, integration tests, adversarial edge case testing, and MCP server integration. All critical bugs have been identified and fixed.
 
@@ -66,6 +66,39 @@ The SDD Framework has undergone comprehensive testing including unit tests, inte
 | Code Generation | 3 | PASS |
 | CI & Validation | 3 | PASS |
 | Error Handling | 2 | PASS |
+
+### 4. MCP Adversarial Tests (`mcp-server/tests/test_adversarial.py`)
+
+**35/35 tests passing**
+
+| Category | Tests | Status |
+|----------|-------|--------|
+| Working Directory Handling | 4 | PASS |
+| Path Traversal Security | 3 | PASS |
+| Special Characters | 4 | PASS |
+| Concurrent Operations | 2 | PASS |
+| API Compatibility | 4 | PASS |
+| Empty/Edge Cases | 4 | PASS |
+| Circular Dependencies | 3 | PASS |
+| Return Type Consistency | 12 | PASS |
+| Error Message Quality | 2 | PASS |
+
+### 5. MCP Critical Gap Tests (`mcp-server/tests/test_critical_gaps.py`)
+
+**20/20 tests passing**
+
+| Category | Tests | Status |
+|----------|-------|--------|
+| Self-Referential Circular | 2 | PASS |
+| Multi-Level Circular | 1 | PASS |
+| Impact Level Accuracy | 2 | PASS |
+| Wave Ordering | 2 | PASS |
+| Single Spec Wave | 1 | PASS |
+| Traceability Zero Coverage | 2 | PASS |
+| Traceability Partial Coverage | 1 | PASS |
+| Validate Return Structure | 2 | PASS |
+| Integration: Create-Lint-Deps | 5 | PASS |
+| Integration: Decompose | 2 | PASS |
 
 ---
 
