@@ -30,7 +30,7 @@ lint:
   allow_failure: true
 
 # =============================================================================
-# CORE TESTS (Python 3.8 - 3.12)
+# CORE TESTS (Python 3.9 - 3.12)
 # =============================================================================
 
 .test-core-template:
@@ -43,10 +43,6 @@ lint:
   variables:
     CI: "true"
     SDD_NO_COLOR: "true"
-
-test-core:python3.8:
-  extends: .test-core-template
-  image: python:3.8
 
 test-core:python3.9:
   extends: .test-core-template
@@ -70,14 +66,16 @@ test-core:python3.12:
 
 .test-mcp-template:
   stage: test
-  script:
+  before_script:
     - pip install mcp pydantic pytest
-    - export PYTHONPATH="$PWD/templates/scripts:$PWD/mcp-server"
-    - cd mcp-server
-    - python tests/test_sdd_mcp_server.py
-    - python tests/test_adversarial.py
-    - python tests/test_critical_gaps.py
-    - python tests/test_url_shortener_e2e.py
+  script:
+    - cd $CI_PROJECT_DIR
+    - export PYTHONPATH="$CI_PROJECT_DIR/templates/scripts:$CI_PROJECT_DIR/mcp-server:$PYTHONPATH"
+    - echo "PYTHONPATH=$PYTHONPATH"
+    - python mcp-server/tests/test_sdd_mcp_server.py
+    - python mcp-server/tests/test_adversarial.py
+    - python mcp-server/tests/test_critical_gaps.py
+    - python mcp-server/tests/test_url_shortener_e2e.py
   variables:
     CI: "true"
 
