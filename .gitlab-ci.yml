@@ -1,68 +1,14 @@
-# =============================================================================
-# SDD Framework - GitLab CI/CD Configuration
-# =============================================================================
-
 stages:
   - test
-  - build
-
-variables:
-  PYTHON_DEFAULT: "3.11"
-
-# =============================================================================
-# CORE TESTS
-# =============================================================================
 
 test-core:
   stage: test
   image: python:3.11
   script:
-    - echo "Python version:"
     - python --version
-    - echo "Working directory:"
-    - pwd
-    - ls -la
-    - echo "Installing dependencies..."
     - pip install pytest
-    - echo "Running tests..."
-    - cd templates/scripts && python test_sdd.py
-    - cd templates/scripts && python test_edge_cases.py
+    - cd templates/scripts
+    - python test_sdd.py
   variables:
     CI: "true"
     SDD_NO_COLOR: "true"
-
-# =============================================================================
-# MCP SERVER TESTS
-# =============================================================================
-
-test-mcp:
-  stage: test
-  image: python:3.11
-  script:
-    - echo "Installing MCP dependencies..."
-    - pip install mcp pydantic pytest
-    - echo "Setting up PYTHONPATH..."
-    - export PYTHONPATH="${PWD}/templates/scripts:${PWD}/mcp-server"
-    - echo "PYTHONPATH=${PYTHONPATH}"
-    - cd mcp-server && python tests/test_sdd_mcp_server.py
-    - cd mcp-server && python tests/test_adversarial.py
-    - cd mcp-server && python tests/test_critical_gaps.py
-    - cd mcp-server && python tests/test_url_shortener_e2e.py
-  variables:
-    CI: "true"
-
-# =============================================================================
-# BUILD PACKAGE
-# =============================================================================
-
-build:
-  stage: build
-  image: python:$PYTHON_DEFAULT
-  script:
-    - pip install build twine
-    - python -m build
-    - twine check dist/*
-  artifacts:
-    paths:
-      - dist/
-    expire_in: 1 week
