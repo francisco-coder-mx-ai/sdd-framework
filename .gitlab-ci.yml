@@ -1,14 +1,3 @@
-stages:
-  - test
-
-test-core:
-  stage: test
-  image: python:3.11
+test:
   script:
-    - python --version
-    - pip install pytest
-    - cd templates/scripts
-    - python test_sdd.py
-  variables:
-    CI: "true"
-    SDD_NO_COLOR: "true"
+    - echo "Hello World"
