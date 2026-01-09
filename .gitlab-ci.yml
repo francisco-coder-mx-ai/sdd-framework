@@ -68,6 +68,16 @@ test-core:python3.12:
   stage: test
   script:
     - pip install mcp pydantic pytest
+    - echo "=== Debug info ==="
+    - python --version
+    - pip show mcp | grep Version
+    - echo "=== Testing mcp import ==="
+    - python -c "from mcp.server.fastmcp import FastMCP; print('FastMCP import OK')"
+    - echo "=== Testing sdd import ==="
+    - python -c "import sys; sys.path.insert(0, 'templates/scripts'); from sdd import SDDFramework; print('SDD import OK')"
+    - echo "=== Testing sdd_mcp_server import ==="
+    - python -c "import sys; sys.path.insert(0, 'templates/scripts'); sys.path.insert(0, 'mcp-server'); from sdd_mcp_server import sdd_status; print('sdd_mcp_server import OK')"
+    - echo "=== Running tests ==="
     - python mcp-server/tests/test_sdd_mcp_server.py
     - python mcp-server/tests/test_adversarial.py
     - python mcp-server/tests/test_critical_gaps.py
