@@ -43,11 +43,13 @@ lint:
   stage: test
   script:
     - pip install pytest pytest-cov
-    - cd templates/scripts && python test_sdd.py
-    - cd templates/scripts && python test_edge_cases.py
+    - echo "Running core tests from $CI_PROJECT_DIR"
+    - python $CI_PROJECT_DIR/templates/scripts/test_sdd.py
+    - python $CI_PROJECT_DIR/templates/scripts/test_edge_cases.py
   variables:
     CI: "true"
     SDD_NO_COLOR: "true"
+    PYTHONPATH: "$CI_PROJECT_DIR/templates/scripts"
 
 test-core:python3.8:
   extends: .test-core-template
@@ -77,12 +79,14 @@ test-core:python3.12:
   stage: test
   script:
     - pip install mcp pydantic pytest
-    - cd mcp-server && python tests/test_sdd_mcp_server.py
-    - cd mcp-server && python tests/test_adversarial.py
-    - cd mcp-server && python tests/test_critical_gaps.py
-    - cd mcp-server && python tests/test_url_shortener_e2e.py
+    - echo "Running MCP server tests from $CI_PROJECT_DIR"
+    - python $CI_PROJECT_DIR/mcp-server/tests/test_sdd_mcp_server.py
+    - python $CI_PROJECT_DIR/mcp-server/tests/test_adversarial.py
+    - python $CI_PROJECT_DIR/mcp-server/tests/test_critical_gaps.py
+    - python $CI_PROJECT_DIR/mcp-server/tests/test_url_shortener_e2e.py
   variables:
     CI: "true"
+    PYTHONPATH: "$CI_PROJECT_DIR/templates/scripts:$CI_PROJECT_DIR/mcp-server"
 
 test-mcp:python3.10:
   extends: .test-mcp-template
