@@ -89,7 +89,7 @@ your-project/
 |---------|-------------|
 | `init` | Initialize SDD in current directory |
 | `new-spec <type> <name>` | Create spec from template (api/model/feature) |
-| `validate <spec>` | Validate a single spec structure |
+| `validate-spec <spec>` | Validate a single spec structure |
 | `validate-all` | Validate all specs |
 
 ### Spec Linting
@@ -140,7 +140,8 @@ your-project/
 | `coverage` | Show spec-to-code coverage |
 | `full-check` | Full project validation |
 | `status` | Show project status |
-| `history` | Show execution history |
+| `logs` | View execution logs |
+| `report` | Generate or view execution reports |
 
 ### CI/CD Integration
 
@@ -653,9 +654,26 @@ Create `sdd.config.json` in your project:
   "linting": {
     "errorOnWarning": false,
     "minScore": 70
+  },
+  "testing": {
+    "runner": "pytest",
+    "patterns": ["tests/**/*.py", "test_*.py"]
   }
 }
 ```
+
+### Test Runner Auto-Detection
+
+SDD automatically detects your test runner based on project files:
+
+| File Present | Runner Used |
+|--------------|-------------|
+| `package.json` | npm (Jest) |
+| `pytest.ini` / `pyproject.toml` | pytest |
+| `go.mod` | go test |
+| `Cargo.toml` | cargo test |
+
+Override with `testing.runner` in config.
 
 ## Contributing
 
@@ -672,6 +690,7 @@ MIT License
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 1.5.0 | 2026-01-09 | Added `init` command, configurable test runners (npm/pytest/go/cargo), comprehensive regression tests |
 | 1.4.0 | 2026-01-09 | Added Watch Mode with real-time spec monitoring, file watching with polling fallback, debouncing |
 | 1.3.0 | 2026-01-09 | Added CI/CD Integration Kit (ci-check, ci-setup), GitHub/GitLab templates, pre-commit hooks |
 | 1.2.0 | 2026-01-09 | Added requirement traceability matrix (trace, trace-all, orphans), multi-format output |

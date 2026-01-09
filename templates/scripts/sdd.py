@@ -3213,27 +3213,136 @@ class SDDFramework:
     # METRICS & REPORTING
     # =========================================================================
 
+    def _detect_test_runner(self) -> str:
+        """Detect the test runner to use based on project files."""
+        # Check config first
+        configured_runner = self.config.get("testing", {}).get("runner")
+        if configured_runner:
+            return configured_runner
+
+        # Auto-detect based on project files
+        if (self.project_root / "package.json").exists():
+            return "npm"
+        elif (self.project_root / "pytest.ini").exists() or \
+             (self.project_root / "pyproject.toml").exists() or \
+             (self.project_root / "setup.py").exists():
+            return "pytest"
+        elif (self.project_root / "go.mod").exists():
+            return "go"
+        elif (self.project_root / "Cargo.toml").exists():
+            return "cargo"
+
+        # Default to pytest for Python projects
+        return "pytest"
+
+    def _get_test_patterns(self) -> List[str]:
+        """Get test file patterns based on test runner."""
+        runner = self._detect_test_runner()
+        patterns = {
+            "npm": ["*.test.ts", "*.test.js", "*.test.tsx", "*.test.jsx", "*.spec.ts", "*.spec.js"],
+            "pytest": ["test_*.py", "*_test.py"],
+            "go": ["*_test.go"],
+            "cargo": ["*.rs"]  # Rust tests are in the same files
+        }
+        return patterns.get(runner, ["test_*.py", "*_test.py"])
+
     def count_tests(self) -> int:
         """Count total number of tests in the project."""
+        runner = self._detect_test_runner()
+
         try:
-            result = subprocess.run(
-                ["npm", "test", "--", "--listTests", "--json"],
-                capture_output=True, text=True, cwd=self.project_root, timeout=30
-            )
-            # Try to parse Jest output
-            if result.returncode == 0:
-                try:
-                    data = json.loads(result.stdout)
-                    return len(data) if isinstance(data, list) else 0
-                except:
-                    pass
+            if runner == "npm":
+                result = subprocess.run(
+                    ["npm", "test", "--", "--listTests", "--json"],
+                    capture_output=True, text=True, cwd=self.project_root, timeout=30
+                )
+                if result.returncode == 0:
+                    try:
+                        data = json.loads(result.stdout)
+                        return len(data) if isinstance(data, list) else 0
+                    except (json.JSONDecodeError, ValueError):
+                        pass
+
+            elif runner == "pytest":
+                result = subprocess.run(
+                    ["python3", "-m", "pytest", "--collect-only", "-q"],
+                    capture_output=True, text=True, cwd=self.project_root, timeout=30
+                )
+                if result.returncode == 0:
+                    # Count lines that look like test items
+                    lines = result.stdout.strip().split("\n")
+                    return sum(1 for line in lines if "::" in line)
+
             # Fallback: count test files
-            return len(list(self.tests_dir.rglob("*.test.ts")))
-        except:
+            patterns = self._get_test_patterns()
+            count = 0
+            for pattern in patterns:
+                count += len(list(self.tests_dir.rglob(pattern)))
+            return count
+
+        except (subprocess.TimeoutExpired, subprocess.SubprocessError, OSError):
             return 0
 
     def run_tests_with_count(self) -> Tuple[bool, int, str]:
         """Run tests and return (passed, test_count, output)."""
+        runner = self._detect_test_runner()
+
+        try:
+            if runner == "npm":
+                result = subprocess.run(
+                    ["npm", "test"],
+                    capture_output=True, text=True, cwd=self.project_root, timeout=120
+                )
+                output = result.stdout + result.stderr
+                passed = result.returncode == 0
+                # Parse test count from Jest output
+                count_match = re.search(r"Tests:\s+(\d+)\s+passed", output)
+                test_count = int(count_match.group(1)) if count_match else 0
+                return passed, test_count, output
+
+            elif runner == "pytest":
+                result = subprocess.run(
+                    ["python3", "-m", "pytest", "-v"],
+                    capture_output=True, text=True, cwd=self.project_root, timeout=120
+                )
+                output = result.stdout + result.stderr
+                passed = result.returncode == 0
+                # Parse test count from pytest output
+                count_match = re.search(r"(\d+)\s+passed", output)
+                test_count = int(count_match.group(1)) if count_match else 0
+                return passed, test_count, output
+
+            elif runner == "go":
+                result = subprocess.run(
+                    ["go", "test", "-v", "./..."],
+                    capture_output=True, text=True, cwd=self.project_root, timeout=120
+                )
+                output = result.stdout + result.stderr
+                passed = result.returncode == 0
+                test_count = output.count("--- PASS:")
+                return passed, test_count, output
+
+            elif runner == "cargo":
+                result = subprocess.run(
+                    ["cargo", "test"],
+                    capture_output=True, text=True, cwd=self.project_root, timeout=120
+                )
+                output = result.stdout + result.stderr
+                passed = result.returncode == 0
+                count_match = re.search(r"(\d+)\s+passed", output)
+                test_count = int(count_match.group(1)) if count_match else 0
+                return passed, test_count, output
+
+            else:
+                return False, 0, f"Unknown test runner: {runner}"
+
+        except subprocess.TimeoutExpired:
+            return False, 0, "Test timeout exceeded"
+        except (subprocess.SubprocessError, OSError) as e:
+            return False, 0, str(e)
+
+    def _legacy_run_tests_with_count(self) -> Tuple[bool, int, str]:
+        """Legacy test runner for backwards compatibility."""
         try:
             result = subprocess.run(
                 ["npm", "test"],
@@ -4883,6 +4992,13 @@ def main():
     report_parser.add_argument("--format", choices=["html", "md"], default="html", help="Report format")
     report_parser.add_argument("--list", action="store_true", help="List available reports")
 
+    # init command - full project initialization
+    init_parser = subparsers.add_parser("init", help="Initialize SDD in current directory")
+    init_parser.add_argument("--force", action="store_true",
+                             help="Overwrite existing files")
+    init_parser.add_argument("--minimal", action="store_true",
+                             help="Create minimal structure (no templates)")
+
     # init-config command
     subparsers.add_parser("init-config", help="Create sdd.config.json with defaults")
 
@@ -5238,6 +5354,553 @@ def main():
                     print(f"Open in browser: file://{reports[0]}")
             else:
                 print("No reports found. Reports are generated after execution.")
+
+    elif args.command == "init":
+        try:
+            print("\n" + "=" * 60)
+            print("SDD FRAMEWORK INITIALIZATION")
+            print("=" * 60 + "\n")
+
+            created_files = []
+            created_dirs = []
+
+            # 1. Create specs directory structure
+            specs_dir = sdd.project_root / "specs"
+            subdirs = ["api", "models", "features", "tasks", "_templates"]
+
+            for subdir in [""] + subdirs:
+                dir_path = specs_dir / subdir if subdir else specs_dir
+                if not dir_path.exists():
+                    dir_path.mkdir(parents=True, exist_ok=True)
+                    created_dirs.append(str(dir_path.relative_to(sdd.project_root)))
+
+            # 2. Create .sdd directory
+            sdd_dir = sdd.project_root / ".sdd"
+            for subdir in ["", "logs", "state", "reports", "prompts", "plans"]:
+                dir_path = sdd_dir / subdir if subdir else sdd_dir
+                if not dir_path.exists():
+                    dir_path.mkdir(parents=True, exist_ok=True)
+                    created_dirs.append(str(dir_path.relative_to(sdd.project_root)))
+
+            # 3. Create OVERVIEW.md
+            overview_path = specs_dir / "OVERVIEW.md"
+            if not overview_path.exists() or args.force:
+                project_name = sdd.project_root.name.replace("-", " ").replace("_", " ").title()
+                overview_content = f'''# {project_name} - Project Overview
+
+> Spec ID: `OVERVIEW`
+> Version: 1.0.0
+> Status: Draft
+> Last Updated: {datetime.now().strftime("%Y-%m-%d")}
+
+## Overview
+
+{project_name} is a project using Spec-Driven Development (SDD).
+
+**The SDD Contract:**
+1. NO code without a SPEC
+2. NO implementation without TESTS
+3. NO merge without VALIDATION
+
+## Project Structure
+
+```
+{sdd.project_root.name}/
+├── specs/
+│   ├── OVERVIEW.md      # This file
+│   ├── api/             # API endpoint specs
+│   ├── models/          # Data model specs
+│   ├── features/        # Feature specs
+│   └── tasks/           # Task breakdowns
+├── src/                 # Implementation
+├── tests/               # Tests
+└── .sdd/                # SDD working directory
+```
+
+## Requirements
+
+| ID | Requirement | Priority |
+|----|-------------|----------|
+| REQ-001 | Define project specifications | Must |
+| REQ-002 | Implement features from specs | Must |
+| REQ-003 | Maintain test coverage >= 80% | Should |
+
+## Dependencies
+
+This project depends on:
+- (Add your dependencies here)
+
+## Specs Index
+
+### Models
+- (Add model specs here)
+
+### APIs
+- (Add API specs here)
+
+### Features
+- (Add feature specs here)
+
+## Acceptance Criteria
+
+- [ ] REQ-001: All features have specs
+- [ ] REQ-002: All specs have implementations
+- [ ] REQ-003: Coverage threshold met
+
+## Changelog
+
+| Version | Date | Changes |
+|---------|------|---------|
+| 1.0.0 | {datetime.now().strftime("%Y-%m-%d")} | Initial project setup |
+
+---
+
+**Remember: The spec is the source of truth. When in doubt, read the spec.**
+'''
+                overview_path.write_text(overview_content)
+                created_files.append(str(overview_path.relative_to(sdd.project_root)))
+
+            # 4. Create CLAUDE.md
+            claude_path = sdd.project_root / "CLAUDE.md"
+            if not claude_path.exists() or args.force:
+                claude_content = '''# SDD Framework - AI Assistant Instructions
+
+## CRITICAL: Read This First
+
+This project uses **Spec-Driven Development (SDD)**. You MUST follow this workflow for ALL code changes.
+
+## The SDD Contract
+
+```
+1. NO CODE without a SPEC
+2. NO IMPLEMENTATION without TESTS
+3. NO MERGE without VALIDATION
+```
+
+## Automated Workflow
+
+When asked to implement any feature, follow this EXACT sequence:
+
+### Phase 1: Spec Verification
+```bash
+# First, check if spec exists
+python3 sdd.py lint specs/features/<feature>.md
+```
+
+If no spec exists, STOP and ask: "No spec found for this feature. Should I help create one?"
+
+### Phase 2: Generate Tests (BEFORE Code)
+```bash
+# Generate test prompt from spec
+python3 sdd.py generate-tests specs/features/<feature>.md
+```
+
+Create tests that validate EVERY requirement in the spec.
+
+### Phase 3: Generate Implementation
+```bash
+# Generate implementation prompt from spec
+python3 sdd.py generate-impl specs/features/<feature>.md
+```
+
+Write minimal code to pass all tests. Follow the spec EXACTLY.
+
+### Phase 4: Validate
+```bash
+# Run full validation
+python3 sdd.py full-check
+```
+
+## Spec File Locations
+
+```
+specs/
+├── OVERVIEW.md              # Project overview (READ FIRST)
+├── models/                  # Data model specs
+├── api/                     # API endpoint specs
+├── features/                # Feature/business logic specs
+└── _templates/              # Spec templates
+```
+
+## Commands Available
+
+| Command | Description |
+|---------|-------------|
+| `python3 sdd.py init` | Initialize SDD in project |
+| `python3 sdd.py new-spec <type> <name>` | Create spec from template |
+| `python3 sdd.py lint <spec>` | Lint a spec for quality |
+| `python3 sdd.py lint-all` | Lint all specs |
+| `python3 sdd.py deps` | Show dependency graph |
+| `python3 sdd.py trace <spec>` | Trace requirements |
+| `python3 sdd.py watch` | Watch mode for real-time validation |
+| `python3 sdd.py ci-check` | Run all CI checks |
+
+## Quality Gates
+
+Before considering any feature "done":
+
+- [ ] Spec exists and passes lint
+- [ ] Tests exist for ALL requirements
+- [ ] All tests pass
+- [ ] Coverage >= 80%
+- [ ] No lint errors
+- [ ] Spec-to-code traceability documented
+
+## Traceability Format
+
+Every test file should reference spec requirements:
+
+```python
+# @spec specs/models/user.md
+# @requirement REQ-001: User must have valid email
+
+def test_user_email_validation():
+    # tests here
+    pass
+```
+
+Every implementation should reference spec:
+
+```python
+# @implements specs/api/users.md
+# @requirement REQ-001
+
+def create_user(data):
+    # implementation
+    pass
+```
+
+---
+
+**Remember: The spec is the source of truth. When in doubt, read the spec.**
+'''
+                claude_path.write_text(claude_content)
+                created_files.append(str(claude_path.relative_to(sdd.project_root)))
+
+            # 5. Create sdd.config.json
+            config_path = sdd.project_root / "sdd.config.json"
+            if not config_path.exists() or args.force:
+                with open(config_path, "w") as f:
+                    json.dump(sdd.config, f, indent=2)
+                created_files.append(str(config_path.relative_to(sdd.project_root)))
+
+            # 6. Create spec templates (unless --minimal)
+            if not args.minimal:
+                templates = {
+                    "model.template.md": '''# {{MODEL_NAME}} Model Specification
+
+> Spec ID: `MODEL-{{MODEL_ID}}`
+> Version: 1.0.0
+> Status: Draft
+
+## Overview
+
+Data model for {{MODEL_NAME}}.
+
+## Requirements
+
+| ID | Requirement | Priority |
+|----|-------------|----------|
+| REQ-001 | Define {{MODEL_NAME}} schema | Must |
+| REQ-002 | Add validation rules | Must |
+| REQ-003 | Add indexes for queries | Should |
+
+## Schema
+
+```typescript
+interface {{MODEL_NAME}} {
+  id: string;
+  createdAt: Date;
+  updatedAt: Date;
+  // Add fields here
+}
+```
+
+## Validation Rules
+
+| Field | Rule | Error Message |
+|-------|------|---------------|
+| id | Required, unique | "ID is required" |
+
+## Examples
+
+```json
+{
+  "id": "123",
+  "createdAt": "2024-01-01T00:00:00Z"
+}
+```
+
+## Acceptance Criteria
+
+- [ ] REQ-001: Schema defined
+- [ ] REQ-002: Validations implemented
+- [ ] REQ-003: Indexes created
+''',
+                    "api.template.md": '''# {{RESOURCE_NAME}} API Specification
+
+> Spec ID: `API-{{RESOURCE_ID}}`
+> Version: 1.0.0
+> Status: Draft
+
+## Overview
+
+REST API for {{RESOURCE_NAME}} management.
+
+## Requirements
+
+| ID | Requirement | Priority |
+|----|-------------|----------|
+| REQ-001 | Create {{RESOURCE_NAME}} | Must |
+| REQ-002 | Get {{RESOURCE_NAME}} by ID | Must |
+| REQ-003 | List all {{RESOURCE_NAME}}s | Should |
+| REQ-004 | Update {{RESOURCE_NAME}} | Should |
+| REQ-005 | Delete {{RESOURCE_NAME}} | Could |
+
+## Endpoints
+
+### POST /api/{{RESOURCE_PATH}}
+
+Create a new {{RESOURCE_NAME}}.
+
+**Request:**
+```json
+{
+  "name": "Example"
+}
+```
+
+**Response 201:**
+```json
+{
+  "id": "123",
+  "name": "Example"
+}
+```
+
+### GET /api/{{RESOURCE_PATH}}/:id
+
+Get {{RESOURCE_NAME}} by ID.
+
+**Response 200:**
+```json
+{
+  "id": "123",
+  "name": "Example"
+}
+```
+
+**Response 404:**
+```json
+{
+  "error": "{{RESOURCE_NAME}} not found"
+}
+```
+
+## Error Handling
+
+| Status | Condition | Response |
+|--------|-----------|----------|
+| 400 | Invalid input | `{"error": "Validation failed"}` |
+| 404 | Not found | `{"error": "Not found"}` |
+| 500 | Server error | `{"error": "Internal error"}` |
+
+## Acceptance Criteria
+
+- [ ] REQ-001: POST endpoint works
+- [ ] REQ-002: GET by ID works
+- [ ] REQ-003: List endpoint works
+- [ ] REQ-004: PUT endpoint works
+- [ ] REQ-005: DELETE endpoint works
+''',
+                    "feature.template.md": '''# {{FEATURE_NAME}} Feature Specification
+
+> Spec ID: `FEAT-{{FEATURE_ID}}`
+> Version: 1.0.0
+> Status: Draft
+
+## Overview
+
+{{FEATURE_NAME}} feature implementation.
+
+## Requirements
+
+| ID | Requirement | Priority |
+|----|-------------|----------|
+| REQ-001 | Implement core functionality | Must |
+| REQ-002 | Add error handling | Must |
+| REQ-003 | Add logging | Should |
+
+## User Stories
+
+**As a** user
+**I want to** use {{FEATURE_NAME}}
+**So that** I can accomplish my goal
+
+## Behavior
+
+### Normal Flow
+
+1. User initiates action
+2. System processes request
+3. System returns result
+
+### Edge Cases
+
+| Case | Expected Behavior |
+|------|-------------------|
+| Empty input | Return validation error |
+| Invalid format | Return format error |
+
+## Error Handling
+
+| Error | Handling |
+|-------|----------|
+| Validation error | Return 400 with details |
+| Not found | Return 404 |
+| Server error | Log and return 500 |
+
+## Examples
+
+**Input:**
+```json
+{
+  "action": "example"
+}
+```
+
+**Output:**
+```json
+{
+  "result": "success"
+}
+```
+
+## Acceptance Criteria
+
+- [ ] REQ-001: Core functionality works
+- [ ] REQ-002: Errors handled gracefully
+- [ ] REQ-003: Actions logged
+''',
+                    "tasks.template.md": '''# {{FEATURE_NAME}} - Task Breakdown
+
+## Task Graph
+
+```
+┌─────────────┐     ┌─────────────┐
+│  TASK-001   │     │  TASK-002   │
+│   Models    │     │   Config    │
+└──────┬──────┘     └──────┬──────┘
+       └────────┬──────────┘
+                ▼
+       ┌─────────────┐
+       │  TASK-003   │
+       │  Service    │
+       └──────┬──────┘
+              ▼
+       ┌─────────────┐
+       │  TASK-004   │
+       │    API      │
+       └─────────────┘
+```
+
+## Execution Plan
+
+| Wave | Tasks | Parallel |
+|------|-------|----------|
+| 1 | TASK-001, TASK-002 | Yes |
+| 2 | TASK-003 | No |
+| 3 | TASK-004 | No |
+
+## Tasks
+
+### TASK-001: Create Data Model
+
+| Property | Value |
+|----------|-------|
+| **Type** | model |
+| **Spec** | specs/models/{{FEATURE_NAME_LOWER}}.md |
+| **Dependencies** | none |
+| **Complexity** | M |
+
+**Description**: Implement the data model.
+
+**Acceptance Criteria**:
+- [ ] Model schema defined
+- [ ] Validation rules implemented
+- [ ] Unit tests pass
+
+### TASK-002: Configuration
+
+| Property | Value |
+|----------|-------|
+| **Type** | config |
+| **Spec** | N/A |
+| **Dependencies** | none |
+| **Complexity** | S |
+
+**Description**: Set up configuration.
+
+### TASK-003: Service Layer
+
+| Property | Value |
+|----------|-------|
+| **Type** | service |
+| **Spec** | specs/features/{{FEATURE_NAME_LOWER}}.md |
+| **Dependencies** | TASK-001 |
+| **Complexity** | L |
+
+**Description**: Implement business logic.
+
+### TASK-004: API Endpoints
+
+| Property | Value |
+|----------|-------|
+| **Type** | api |
+| **Spec** | specs/api/{{FEATURE_NAME_LOWER}}.md |
+| **Dependencies** | TASK-003 |
+| **Complexity** | M |
+
+**Description**: Implement REST endpoints.
+'''
+                }
+
+                templates_dir = specs_dir / "_templates"
+                for filename, content in templates.items():
+                    template_path = templates_dir / filename
+                    if not template_path.exists() or args.force:
+                        template_path.write_text(content)
+                        created_files.append(str(template_path.relative_to(sdd.project_root)))
+
+            # Print summary
+            if created_dirs:
+                print("Created directories:")
+                for d in created_dirs:
+                    print(f"  {d}/")
+
+            if created_files:
+                print("\nCreated files:")
+                for f in created_files:
+                    print(f"  {f}")
+
+            if not created_dirs and not created_files:
+                print("SDD already initialized. Use --force to overwrite.")
+            else:
+                print("\n" + "=" * 60)
+                print("SDD INITIALIZATION COMPLETE")
+                print("=" * 60)
+                print("\nNext steps:")
+                print("  1. Edit specs/OVERVIEW.md with your project details")
+                print("  2. Create your first spec: python3 sdd.py new-spec api users")
+                print("  3. Lint your specs: python3 sdd.py lint-all")
+                print("  4. Start watch mode: python3 sdd.py watch")
+                print("\n" + "=" * 60)
+
+        except Exception as e:
+            print(f"Error: {e}")
+            import traceback
+            traceback.print_exc()
+            sys.exit(1)
 
     elif args.command == "init-config":
         config_path = sdd.project_root / "sdd.config.json"
