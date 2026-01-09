@@ -414,6 +414,460 @@ class GenerationResult:
     errors: List[str]
 
 
+# =============================================================================
+# SPEC LINTING ENGINE
+# =============================================================================
+
+@dataclass
+class LintIssue:
+    """A single lint issue found in a spec."""
+    severity: str  # "error", "warning", "info"
+    code: str      # e.g., "SPEC-001"
+    message: str
+    line: Optional[int] = None
+    suggestion: Optional[str] = None
+
+
+@dataclass
+class LintResult:
+    """Complete lint result for a spec file."""
+    spec_path: str
+    valid: bool
+    errors: List[LintIssue]
+    warnings: List[LintIssue]
+    info: List[LintIssue]
+    score: int  # 0-100 quality score
+
+    def to_dict(self) -> Dict:
+        return {
+            "spec_path": self.spec_path,
+            "valid": self.valid,
+            "errors": [asdict(e) for e in self.errors],
+            "warnings": [asdict(w) for w in self.warnings],
+            "info": [asdict(i) for i in self.info],
+            "score": self.score
+        }
+
+
+class SpecLinter:
+    """
+    Comprehensive spec linting engine.
+
+    Validates spec structure, content quality, and consistency.
+    """
+
+    # Required sections for each spec type
+    REQUIRED_SECTIONS = {
+        "model": ["Overview", "Schema", "Validation Rules", "Examples"],
+        "api": ["Overview", "Endpoints", "Request/Response", "Error Handling"],
+        "feature": ["Overview", "Requirements", "Behavior", "Acceptance Criteria"],
+        "default": ["Overview", "Requirements", "Examples"]
+    }
+
+    # Ambiguous words that should be flagged
+    AMBIGUOUS_WORDS = [
+        "should", "might", "could", "may", "possibly", "probably",
+        "sometimes", "often", "usually", "generally", "typically",
+        "appropriate", "reasonable", "adequate", "sufficient",
+        "fast", "slow", "quick", "soon", "later", "eventually"
+    ]
+
+    # Lint rules with codes
+    RULES = {
+        "SPEC-001": "Missing required section",
+        "SPEC-002": "Empty section",
+        "SPEC-003": "No requirements defined",
+        "SPEC-004": "Requirement missing ID (REQ-XXX format)",
+        "SPEC-005": "Duplicate requirement ID",
+        "SPEC-006": "Ambiguous language detected",
+        "SPEC-007": "Missing examples section",
+        "SPEC-008": "No acceptance criteria",
+        "SPEC-009": "Broken cross-reference",
+        "SPEC-010": "Inconsistent requirement numbering",
+        "SPEC-011": "Missing schema types",
+        "SPEC-012": "No error handling defined",
+        "SPEC-013": "Spec file too short (< 20 lines)",
+        "SPEC-014": "Missing validation rules",
+        "SPEC-015": "Untestable requirement (no measurable outcome)",
+    }
+
+    def __init__(self, specs_dir: Path):
+        self.specs_dir = specs_dir
+        self.all_specs: Dict[str, str] = {}  # path -> content cache
+        self._load_all_specs()
+
+    def _load_all_specs(self):
+        """Load all specs into cache for cross-reference validation."""
+        for spec_file in self.specs_dir.rglob("*.md"):
+            if "_templates" not in str(spec_file):
+                try:
+                    self.all_specs[str(spec_file)] = spec_file.read_text()
+                except Exception:
+                    pass
+
+    def lint_spec(self, spec_path: str) -> LintResult:
+        """Lint a single spec file and return detailed results."""
+        path = Path(spec_path)
+        if not path.exists():
+            return LintResult(
+                spec_path=spec_path,
+                valid=False,
+                errors=[LintIssue("error", "SPEC-000", f"Spec file not found: {spec_path}")],
+                warnings=[],
+                info=[],
+                score=0
+            )
+
+        content = path.read_text()
+        lines = content.split("\n")
+
+        errors: List[LintIssue] = []
+        warnings: List[LintIssue] = []
+        info: List[LintIssue] = []
+
+        # Determine spec type from path
+        spec_type = self._detect_spec_type(spec_path)
+
+        # Run all lint checks
+        self._check_file_length(lines, errors, warnings)
+        self._check_required_sections(content, spec_type, errors, warnings)
+        self._check_requirements(content, lines, errors, warnings, info)
+        self._check_ambiguous_language(content, lines, warnings)
+        self._check_examples(content, errors, warnings)
+        self._check_acceptance_criteria(content, spec_type, errors, warnings)
+        self._check_cross_references(content, errors, warnings)
+        self._check_schema_types(content, spec_type, warnings, info)
+        self._check_error_handling(content, spec_type, warnings)
+        self._check_testability(content, lines, warnings, info)
+
+        # Calculate quality score
+        score = self._calculate_score(errors, warnings, info, len(lines))
+
+        return LintResult(
+            spec_path=spec_path,
+            valid=len(errors) == 0,
+            errors=errors,
+            warnings=warnings,
+            info=info,
+            score=score
+        )
+
+    def lint_all(self) -> Dict[str, LintResult]:
+        """Lint all specs in the project."""
+        results = {}
+        for spec_path in self.all_specs.keys():
+            results[spec_path] = self.lint_spec(spec_path)
+        return results
+
+    def _detect_spec_type(self, spec_path: str) -> str:
+        """Detect spec type from path."""
+        path_lower = spec_path.lower()
+        if "/models/" in path_lower:
+            return "model"
+        elif "/api/" in path_lower:
+            return "api"
+        elif "/features/" in path_lower:
+            return "feature"
+        return "default"
+
+    def _check_file_length(self, lines: List[str], errors: List[LintIssue], warnings: List[LintIssue]):
+        """Check if spec is too short."""
+        non_empty = [l for l in lines if l.strip()]
+        if len(non_empty) < 10:
+            errors.append(LintIssue(
+                "error", "SPEC-013",
+                f"Spec file too short ({len(non_empty)} non-empty lines). Minimum 10 lines expected.",
+                suggestion="Add more detail to your spec including examples and edge cases."
+            ))
+        elif len(non_empty) < 20:
+            warnings.append(LintIssue(
+                "warning", "SPEC-013",
+                f"Spec file is brief ({len(non_empty)} lines). Consider adding more detail.",
+                suggestion="Include more examples, edge cases, and acceptance criteria."
+            ))
+
+    def _check_required_sections(self, content: str, spec_type: str, errors: List[LintIssue], warnings: List[LintIssue]):
+        """Check for required sections based on spec type."""
+        required = self.REQUIRED_SECTIONS.get(spec_type, self.REQUIRED_SECTIONS["default"])
+
+        for section in required:
+            # Look for markdown headers
+            pattern = rf"^#+\s*{re.escape(section)}"
+            if not re.search(pattern, content, re.MULTILINE | re.IGNORECASE):
+                errors.append(LintIssue(
+                    "error", "SPEC-001",
+                    f"Missing required section: '{section}'",
+                    suggestion=f"Add a '## {section}' section to your spec."
+                ))
+
+        # Check for empty sections
+        sections = re.findall(r"^(#+)\s*(.+)$", content, re.MULTILINE)
+        for i, (level, title) in enumerate(sections):
+            # Find content between this header and next
+            start = content.find(f"{level} {title}")
+            if i + 1 < len(sections):
+                next_level, next_title = sections[i + 1]
+                end = content.find(f"{next_level} {next_title}", start + 1)
+            else:
+                end = len(content)
+
+            section_content = content[start:end].split("\n", 1)
+            if len(section_content) > 1:
+                body = section_content[1].strip()
+                if len(body) < 10:
+                    warnings.append(LintIssue(
+                        "warning", "SPEC-002",
+                        f"Section '{title}' appears to be empty or very brief.",
+                        suggestion=f"Add content to the '{title}' section."
+                    ))
+
+    def _check_requirements(self, content: str, lines: List[str], errors: List[LintIssue], warnings: List[LintIssue], info: List[LintIssue]):
+        """Check requirements format and consistency."""
+        # Find requirement DEFINITIONS (start of line or after bullet)
+        # Pattern: "- REQ-001:" or "* REQ-001:" or "REQ-001:" at line start
+        def_pattern = r"^[-*]?\s*\*?\*?REQ-(\d+)\*?\*?[:\s]"
+        requirement_defs = re.findall(def_pattern, content, re.MULTILINE)
+
+        # Also find all mentions for reference counting
+        all_pattern = r"REQ-(\d+)"
+        all_mentions = re.findall(all_pattern, content)
+
+        if not requirement_defs and not all_mentions:
+            # Check if there are bullet points that look like requirements
+            if re.search(r"^[-*]\s+.{20,}", content, re.MULTILINE):
+                warnings.append(LintIssue(
+                    "warning", "SPEC-004",
+                    "Found bullet points that may be requirements but lack REQ-XXX IDs.",
+                    suggestion="Add requirement IDs like 'REQ-001: Requirement text' for traceability."
+                ))
+            else:
+                errors.append(LintIssue(
+                    "error", "SPEC-003",
+                    "No requirements (REQ-XXX) found in spec.",
+                    suggestion="Add numbered requirements with format 'REQ-001: Description'"
+                ))
+            return
+
+        # Use definitions if found, otherwise fall back to all mentions
+        requirements = requirement_defs if requirement_defs else all_mentions
+
+        # Check for duplicate DEFINITIONS only
+        if requirement_defs:
+            seen = set()
+            for req_num in requirement_defs:
+                if req_num in seen:
+                    errors.append(LintIssue(
+                        "error", "SPEC-005",
+                        f"Duplicate requirement definition: REQ-{req_num}",
+                        suggestion="Each requirement must have a unique ID."
+                    ))
+                seen.add(req_num)
+
+        # Get unique requirements for sequential check
+        unique_reqs = sorted(set(int(r) for r in requirements))
+
+        # Check for sequential numbering (info only)
+        expected = list(range(1, len(unique_reqs) + 1))
+        if unique_reqs != expected:
+            info.append(LintIssue(
+                "info", "SPEC-010",
+                f"Requirement IDs are not sequential. Found: {unique_reqs}, Expected: {expected}",
+                suggestion="Consider renumbering requirements sequentially."
+            ))
+
+        # Track for info
+        info.append(LintIssue(
+            "info", "REQ-COUNT",
+            f"Found {len(unique_reqs)} unique requirements."
+        ))
+
+    def _check_ambiguous_language(self, content: str, lines: List[str], warnings: List[LintIssue]):
+        """Check for ambiguous language that makes requirements untestable."""
+        content_lower = content.lower()
+        found_ambiguous = []
+
+        for word in self.AMBIGUOUS_WORDS:
+            # Look for word boundaries
+            pattern = rf"\b{word}\b"
+            matches = list(re.finditer(pattern, content_lower))
+            if matches:
+                # Find line numbers
+                for match in matches[:3]:  # Report max 3 occurrences per word
+                    pos = match.start()
+                    line_num = content[:pos].count("\n") + 1
+                    found_ambiguous.append((word, line_num))
+
+        if found_ambiguous:
+            # Group by word
+            by_word = {}
+            for word, line in found_ambiguous:
+                if word not in by_word:
+                    by_word[word] = []
+                by_word[word].append(line)
+
+            for word, line_nums in list(by_word.items())[:5]:  # Report max 5 words
+                warnings.append(LintIssue(
+                    "warning", "SPEC-006",
+                    f"Ambiguous word '{word}' found at line(s) {line_nums[:3]}.",
+                    line=line_nums[0],
+                    suggestion=f"Replace '{word}' with specific, measurable criteria."
+                ))
+
+    def _check_examples(self, content: str, errors: List[LintIssue], warnings: List[LintIssue]):
+        """Check for examples section."""
+        has_examples = bool(re.search(r"^#+\s*examples?", content, re.MULTILINE | re.IGNORECASE))
+        has_code_blocks = "```" in content
+
+        if not has_examples and not has_code_blocks:
+            errors.append(LintIssue(
+                "error", "SPEC-007",
+                "No examples found in spec.",
+                suggestion="Add an '## Examples' section with concrete input/output examples."
+            ))
+        elif not has_examples and has_code_blocks:
+            warnings.append(LintIssue(
+                "warning", "SPEC-007",
+                "Found code blocks but no dedicated Examples section.",
+                suggestion="Organize examples under a '## Examples' header."
+            ))
+
+    def _check_acceptance_criteria(self, content: str, spec_type: str, errors: List[LintIssue], warnings: List[LintIssue]):
+        """Check for acceptance criteria."""
+        has_ac = bool(re.search(r"^#+\s*acceptance\s*criteria", content, re.MULTILINE | re.IGNORECASE))
+        has_checkboxes = bool(re.search(r"^[-*]\s*\[[ x]\]", content, re.MULTILINE))
+
+        if spec_type == "feature" and not has_ac:
+            errors.append(LintIssue(
+                "error", "SPEC-008",
+                "Feature spec missing Acceptance Criteria section.",
+                suggestion="Add '## Acceptance Criteria' with checkboxes: '- [ ] Criteria'"
+            ))
+        elif not has_ac and not has_checkboxes:
+            warnings.append(LintIssue(
+                "warning", "SPEC-008",
+                "No acceptance criteria or checkboxes found.",
+                suggestion="Add measurable acceptance criteria."
+            ))
+
+    def _check_cross_references(self, content: str, errors: List[LintIssue], warnings: List[LintIssue]):
+        """Check that cross-references to other specs are valid."""
+        # Find references like specs/models/user.md or @see specs/api/users.md
+        ref_pattern = r"specs/[\w/-]+\.md"
+        references = re.findall(ref_pattern, content)
+
+        for ref in references:
+            ref_path = self.specs_dir.parent / ref
+            if not ref_path.exists() and str(ref_path) not in self.all_specs:
+                warnings.append(LintIssue(
+                    "warning", "SPEC-009",
+                    f"Cross-reference to non-existent spec: {ref}",
+                    suggestion="Verify the spec path exists or create the referenced spec."
+                ))
+
+    def _check_schema_types(self, content: str, spec_type: str, warnings: List[LintIssue], info: List[LintIssue]):
+        """Check for proper type definitions in schemas."""
+        if spec_type != "model":
+            return
+
+        # Look for TypeScript/JSON schema type definitions
+        has_types = bool(re.search(r":\s*(string|number|boolean|array|object|Date|null)", content, re.IGNORECASE))
+        has_interface = bool(re.search(r"interface\s+\w+", content))
+        has_type_block = bool(re.search(r"```(?:typescript|ts|json)", content))
+
+        if not has_types and not has_interface and not has_type_block:
+            warnings.append(LintIssue(
+                "warning", "SPEC-011",
+                "Model spec missing explicit type definitions.",
+                suggestion="Add TypeScript interface or JSON schema with types."
+            ))
+
+    def _check_error_handling(self, content: str, spec_type: str, warnings: List[LintIssue]):
+        """Check for error handling documentation."""
+        if spec_type not in ["api", "feature"]:
+            return
+
+        has_errors = bool(re.search(r"^#+\s*(error|exception|failure)", content, re.MULTILINE | re.IGNORECASE))
+        has_error_codes = bool(re.search(r"(400|401|403|404|500|4\d{2}|5\d{2})", content))
+
+        if not has_errors and not has_error_codes:
+            warnings.append(LintIssue(
+                "warning", "SPEC-012",
+                "No error handling documentation found.",
+                suggestion="Add error scenarios and expected responses/behavior."
+            ))
+
+    def _check_testability(self, content: str, lines: List[str], warnings: List[LintIssue], info: List[LintIssue]):
+        """Check if requirements are testable (have measurable outcomes)."""
+        # Find requirements
+        req_pattern = r"REQ-\d+[:\s]+(.+?)(?=REQ-\d+|$|\n\n)"
+        requirements = re.findall(req_pattern, content, re.DOTALL)
+
+        untestable_keywords = ["understand", "feel", "intuitive", "user-friendly", "easy", "nice", "good"]
+
+        for i, req_text in enumerate(requirements[:10]):  # Check first 10
+            req_lower = req_text.lower()
+            for keyword in untestable_keywords:
+                if keyword in req_lower:
+                    warnings.append(LintIssue(
+                        "warning", "SPEC-015",
+                        f"Requirement may be untestable (contains '{keyword}').",
+                        suggestion="Rephrase with specific, measurable criteria."
+                    ))
+                    break
+
+    def _calculate_score(self, errors: List[LintIssue], warnings: List[LintIssue], info: List[LintIssue], line_count: int) -> int:
+        """Calculate a quality score 0-100."""
+        score = 100
+
+        # Deductions
+        score -= len(errors) * 15  # -15 per error
+        score -= len(warnings) * 5  # -5 per warning
+        score -= len(info) * 1     # -1 per info
+
+        # Bonus for length (up to +10)
+        if line_count > 50:
+            score += min(10, (line_count - 50) // 10)
+
+        return max(0, min(100, score))
+
+    def format_report(self, result: LintResult, verbose: bool = False) -> str:
+        """Format lint result as a readable report."""
+        lines = [
+            "=" * 60,
+            f"SPEC LINT REPORT: {Path(result.spec_path).name}",
+            "=" * 60,
+            "",
+            f"Status: {'PASS' if result.valid else 'FAIL'}",
+            f"Quality Score: {result.score}/100",
+            "",
+        ]
+
+        if result.errors:
+            lines.append(f"ERRORS ({len(result.errors)}):")
+            for e in result.errors:
+                lines.append(f"  ✗ [{e.code}] {e.message}")
+                if e.suggestion and verbose:
+                    lines.append(f"    → {e.suggestion}")
+            lines.append("")
+
+        if result.warnings:
+            lines.append(f"WARNINGS ({len(result.warnings)}):")
+            for w in result.warnings:
+                lines.append(f"  ⚠ [{w.code}] {w.message}")
+                if w.suggestion and verbose:
+                    lines.append(f"    → {w.suggestion}")
+            lines.append("")
+
+        if verbose and result.info:
+            lines.append(f"INFO ({len(result.info)}):")
+            for i in result.info:
+                lines.append(f"  ℹ [{i.code}] {i.message}")
+            lines.append("")
+
+        lines.append("=" * 60)
+        return "\n".join(lines)
+
+
 class SDDFramework:
     """Main SDD automation framework."""
 
@@ -2203,6 +2657,19 @@ def main():
     rollback_parser = subparsers.add_parser("rollback", help="Rollback uncommitted changes from failed wave")
     rollback_parser.add_argument("--wave", type=int, help="Wave number (for logging)")
 
+    # lint command
+    lint_parser = subparsers.add_parser("lint", help="Lint spec files for quality and consistency")
+    lint_parser.add_argument("spec", nargs="?", help="Path to spec file (or omit for all)")
+    lint_parser.add_argument("--verbose", "-v", action="store_true", help="Show suggestions")
+    lint_parser.add_argument("--json", action="store_true", help="Output as JSON")
+    lint_parser.add_argument("--strict", action="store_true", help="Treat warnings as errors")
+
+    # lint-all command
+    lint_all_parser = subparsers.add_parser("lint-all", help="Lint all specs and show summary")
+    lint_all_parser.add_argument("--verbose", "-v", action="store_true", help="Show all issues")
+    lint_all_parser.add_argument("--json", action="store_true", help="Output as JSON")
+    lint_all_parser.add_argument("--min-score", type=int, default=0, help="Minimum passing score (0-100)")
+
     args = parser.parse_args()
 
     if not args.command:
@@ -2524,6 +2991,134 @@ def main():
             print(f"✓ Rolled back uncommitted changes" + (f" from wave {wave_num}" if wave_num else ""))
         else:
             print("No uncommitted changes to rollback.")
+
+    elif args.command == "lint":
+        try:
+            linter = SpecLinter(sdd.specs_dir)
+
+            if args.spec:
+                # Lint single spec
+                result = linter.lint_spec(args.spec)
+
+                if args.json:
+                    print(json.dumps(result.to_dict(), indent=2))
+                else:
+                    print(linter.format_report(result, verbose=args.verbose))
+
+                # Exit code based on result
+                if not result.valid:
+                    sys.exit(1)
+                if args.strict and result.warnings:
+                    print("\n⚠ Strict mode: warnings treated as errors")
+                    sys.exit(1)
+            else:
+                # Lint all specs
+                results = linter.lint_all()
+
+                if args.json:
+                    output = {k: v.to_dict() for k, v in results.items()}
+                    print(json.dumps(output, indent=2))
+                else:
+                    print("\n" + "=" * 60)
+                    print("SPEC LINT SUMMARY")
+                    print("=" * 60)
+
+                    passed = sum(1 for r in results.values() if r.valid)
+                    total = len(results)
+                    avg_score = sum(r.score for r in results.values()) // total if total else 0
+
+                    print(f"\nSpecs: {passed}/{total} passed")
+                    print(f"Average Score: {avg_score}/100")
+                    print()
+
+                    for path, result in results.items():
+                        status = "PASS" if result.valid else "FAIL"
+                        name = Path(path).name
+                        print(f"  [{status}] {name} (score: {result.score})")
+                        if not result.valid and args.verbose:
+                            for e in result.errors[:3]:
+                                print(f"         ✗ {e.message}")
+
+                    print("\n" + "=" * 60)
+
+                    if passed < total:
+                        sys.exit(1)
+
+        except Exception as e:
+            print(f"Error: {e}")
+            sys.exit(1)
+
+    elif args.command == "lint-all":
+        try:
+            linter = SpecLinter(sdd.specs_dir)
+            results = linter.lint_all()
+
+            if args.json:
+                output = {
+                    "summary": {
+                        "total": len(results),
+                        "passed": sum(1 for r in results.values() if r.valid and r.score >= args.min_score),
+                        "failed": sum(1 for r in results.values() if not r.valid or r.score < args.min_score),
+                        "average_score": sum(r.score for r in results.values()) // len(results) if results else 0,
+                        "min_score_threshold": args.min_score
+                    },
+                    "specs": {k: v.to_dict() for k, v in results.items()}
+                }
+                print(json.dumps(output, indent=2))
+            else:
+                print("\n" + "=" * 60)
+                print("COMPREHENSIVE SPEC LINT REPORT")
+                print("=" * 60)
+
+                passed = sum(1 for r in results.values() if r.valid and r.score >= args.min_score)
+                failed = len(results) - passed
+                avg_score = sum(r.score for r in results.values()) // len(results) if results else 0
+
+                print(f"\n📊 Summary:")
+                print(f"   Total Specs: {len(results)}")
+                print(f"   Passed: {passed}")
+                print(f"   Failed: {failed}")
+                print(f"   Average Score: {avg_score}/100")
+                if args.min_score > 0:
+                    print(f"   Min Score Threshold: {args.min_score}")
+                print()
+
+                # Group by status
+                failing = [(p, r) for p, r in results.items() if not r.valid or r.score < args.min_score]
+                passing = [(p, r) for p, r in results.items() if r.valid and r.score >= args.min_score]
+
+                if failing:
+                    print("❌ Failing Specs:")
+                    for path, result in sorted(failing, key=lambda x: x[1].score):
+                        name = Path(path).name
+                        print(f"\n   {name} (score: {result.score})")
+                        if args.verbose:
+                            for e in result.errors:
+                                print(f"      ✗ [{e.code}] {e.message}")
+                            for w in result.warnings[:3]:
+                                print(f"      ⚠ [{w.code}] {w.message}")
+                    print()
+
+                if passing:
+                    print("✅ Passing Specs:")
+                    for path, result in sorted(passing, key=lambda x: -x[1].score):
+                        name = Path(path).name
+                        print(f"   {name} (score: {result.score})")
+                    print()
+
+                # Overall health indicator
+                health = "🟢 Healthy" if failed == 0 and avg_score >= 80 else \
+                         "🟡 Needs Attention" if failed <= 2 or avg_score >= 60 else \
+                         "🔴 Critical"
+                print(f"Overall Health: {health}")
+                print("\n" + "=" * 60)
+
+                if failed > 0:
+                    sys.exit(1)
+
+        except Exception as e:
+            print(f"Error: {e}")
+            sys.exit(1)
 
 
 if __name__ == "__main__":
