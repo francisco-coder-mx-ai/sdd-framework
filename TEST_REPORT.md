@@ -1,7 +1,7 @@
 # SDD Framework - Comprehensive Test Report
 
 **Date:** 2026-01-09
-**Version:** 1.5.1
+**Version:** 1.6.0
 **Status:** Production Ready
 
 ---
@@ -10,12 +10,12 @@
 
 | Metric | Value |
 |--------|-------|
-| **Total Tests** | 122 |
-| **Passed** | 122 |
+| **Total Tests** | 168 |
+| **Passed** | 168 |
 | **Failed** | 0 |
-| **Coverage** | Core functionality + Edge cases + MCP Server + Critical gaps |
+| **Coverage** | Core functionality + Edge cases + MCP Server + Critical gaps + E2E Integration |
 
-The SDD Framework has undergone comprehensive testing including unit tests, integration tests, adversarial edge case testing, and MCP server integration. All critical bugs have been identified and fixed.
+The SDD Framework has undergone comprehensive testing including unit tests, integration tests, adversarial edge case testing, MCP server integration, and full end-to-end workflow validation. All critical bugs have been identified and fixed.
 
 ---
 
@@ -99,6 +99,38 @@ The SDD Framework has undergone comprehensive testing including unit tests, inte
 | Validate Return Structure | 2 | PASS |
 | Integration: Create-Lint-Deps | 5 | PASS |
 | Integration: Decompose | 2 | PASS |
+
+### 6. URL Shortener E2E Test (`mcp-server/tests/test_url_shortener_e2e.py`)
+
+**11 phases, 56/56 checks passing**
+
+This comprehensive end-to-end test simulates Claude building a complete URL shortener project using all MCP tools, validating the full SDD workflow.
+
+| Phase | Checks | Status |
+|-------|--------|--------|
+| 1. Project Initialization | 9 | PASS |
+| 2. Create Specs (Model, API, Feature) | 7 | PASS |
+| 3. Lint Specs | 7 | PASS |
+| 4. Dependency Analysis | 5 | PASS |
+| 5. Execution Waves | 5 | PASS |
+| 6. Impact Analysis | 3 | PASS |
+| 7. Requirement Traceability | 2 | PASS |
+| 8. Generate Prompts | 7 | PASS |
+| 9. CI/CD Checks | 4 | PASS |
+| 10. Validation | 2 | PASS |
+| 11. Final Status | 5 | PASS |
+
+**What it tests:**
+- Complete project setup via `sdd_init`
+- Creating 3 interconnected specs (model → API → feature)
+- Spec linting with ambiguous word detection
+- Dependency graph with proper relationships
+- Wave calculation with correct parallelism
+- Impact analysis with dependency tracking
+- Requirement traceability with test/impl coverage
+- Prompt generation for tests and implementations
+- CI checks with strict mode
+- Implementation validation
 
 ---
 
@@ -207,7 +239,10 @@ sdd-framework/
 └── mcp-server/
     ├── sdd_mcp_server.py   # MCP server (14 tools)
     └── tests/
-        └── test_sdd_mcp_server.py  # MCP server tests (21 tests)
+        ├── test_sdd_mcp_server.py  # MCP server tests (21 tests)
+        ├── test_adversarial.py     # Adversarial tests (35 tests)
+        ├── test_critical_gaps.py   # Critical gap tests (20 tests)
+        └── test_url_shortener_e2e.py # E2E integration (56 checks)
 ```
 
 ---
@@ -215,6 +250,9 @@ sdd-framework/
 ## Running Tests
 
 ```bash
+# Requires Python 3.10+ for MCP tests
+PYTHON=python3.12  # or your Python 3.10+ binary
+
 # Run core functionality tests
 cd templates/scripts && python3 test_sdd.py
 
@@ -222,15 +260,18 @@ cd templates/scripts && python3 test_sdd.py
 cd templates/scripts && python3 test_edge_cases.py
 
 # Run MCP server tests
-cd mcp-server && python3 tests/test_sdd_mcp_server.py
-
-# Run MCP tests with pytest
-cd mcp-server && python3 -m pytest tests/ -v
+cd mcp-server && $PYTHON tests/test_sdd_mcp_server.py
+cd mcp-server && $PYTHON tests/test_adversarial.py
+cd mcp-server && $PYTHON tests/test_critical_gaps.py
+cd mcp-server && $PYTHON tests/test_url_shortener_e2e.py
 
 # Run all tests
 python3 templates/scripts/test_sdd.py && \
 python3 templates/scripts/test_edge_cases.py && \
-python3 mcp-server/tests/test_sdd_mcp_server.py
+$PYTHON mcp-server/tests/test_sdd_mcp_server.py && \
+$PYTHON mcp-server/tests/test_adversarial.py && \
+$PYTHON mcp-server/tests/test_critical_gaps.py && \
+$PYTHON mcp-server/tests/test_url_shortener_e2e.py
 ```
 
 ---
@@ -240,11 +281,12 @@ python3 mcp-server/tests/test_sdd_mcp_server.py
 ### Ready for Production
 
 The framework is production-ready with:
-- All 102 tests passing
+- All 168 tests passing (46 + 35 + 21 + 35 + 20 + 11 phases/56 checks)
 - Comprehensive error handling
 - Graceful degradation on edge cases
 - Concurrent operation safety
 - MCP server for AI assistant integration
+- Full E2E workflow validation
 
 ### Future Considerations
 
@@ -258,6 +300,13 @@ The framework is production-ready with:
 
 ## Changelog
 
+### v1.6.1 (2026-01-09)
+
+**New Tests:**
+- URL Shortener E2E integration test (11 phases, 56 checks)
+- Simulates complete Claude workflow using MCP tools
+- Tests all 14 MCP tools in realistic project context
+
 ### v1.6.0 (2026-01-09)
 
 **New Features:**
@@ -265,6 +314,7 @@ The framework is production-ready with:
 - 14 tools exposed via MCP protocol
 - Structured Pydantic responses for all tools
 - Support for stdio transport
+- 76 automated tests (21 functional + 35 adversarial + 20 critical gaps)
 
 **MCP Tools:**
 - Project management: `sdd_init`, `sdd_status`
@@ -274,9 +324,10 @@ The framework is production-ready with:
 - Code generation: `sdd_decompose`, `sdd_generate_tests`, `sdd_generate_impl`
 - CI/Validation: `sdd_ci_check`, `sdd_validate`
 
-**Tests:**
-- Added 21 MCP server tests
-- Both pytest and direct execution supported
+**Bug Fixes:**
+- `sdd_trace` now correctly accesses `file_path` attribute
+- `sdd_impact` now uses absolute paths for dependency lookup
+- `sdd_generate_impl` handles missing test_path with auto-detection
 
 ### v1.5.1 (2026-01-09)
 
