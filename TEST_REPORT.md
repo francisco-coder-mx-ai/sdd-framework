@@ -10,12 +10,12 @@
 
 | Metric | Value |
 |--------|-------|
-| **Total Tests** | 81 |
-| **Passed** | 81 |
+| **Total Tests** | 102 |
+| **Passed** | 102 |
 | **Failed** | 0 |
-| **Coverage** | Core functionality + Edge cases |
+| **Coverage** | Core functionality + Edge cases + MCP Server |
 
-The SDD Framework has undergone comprehensive testing including unit tests, integration tests, and adversarial edge case testing. All critical bugs have been identified and fixed.
+The SDD Framework has undergone comprehensive testing including unit tests, integration tests, adversarial edge case testing, and MCP server integration. All critical bugs have been identified and fixed.
 
 ---
 
@@ -52,6 +52,20 @@ The SDD Framework has undergone comprehensive testing including unit tests, inte
 | Dependency Detection | 2 | PASS |
 | Output Format Validation | 5 | PASS |
 | CLI Argument Handling | 3 | PASS |
+
+### 3. MCP Server Tests (`mcp-server/tests/test_sdd_mcp_server.py`)
+
+**21/21 tests passing**
+
+| Category | Tests | Status |
+|----------|-------|--------|
+| Project Management | 3 | PASS |
+| Spec Management | 6 | PASS |
+| Dependency Analysis | 3 | PASS |
+| Traceability | 1 | PASS |
+| Code Generation | 3 | PASS |
+| CI & Validation | 3 | PASS |
+| Error Handling | 2 | PASS |
 
 ---
 
@@ -152,10 +166,15 @@ The SDD Framework has undergone comprehensive testing including unit tests, inte
 ## Test File Locations
 
 ```
-sdd-framework/templates/scripts/
-├── sdd.py              # Main framework (7300+ lines)
-├── test_sdd.py         # Core functionality tests (46 tests)
-└── test_edge_cases.py  # Edge case tests (35 tests)
+sdd-framework/
+├── templates/scripts/
+│   ├── sdd.py              # Main framework (7300+ lines)
+│   ├── test_sdd.py         # Core functionality tests (46 tests)
+│   └── test_edge_cases.py  # Edge case tests (35 tests)
+└── mcp-server/
+    ├── sdd_mcp_server.py   # MCP server (14 tools)
+    └── tests/
+        └── test_sdd_mcp_server.py  # MCP server tests (21 tests)
 ```
 
 ---
@@ -164,13 +183,21 @@ sdd-framework/templates/scripts/
 
 ```bash
 # Run core functionality tests
-python3 test_sdd.py
+cd templates/scripts && python3 test_sdd.py
 
 # Run edge case tests
-python3 test_edge_cases.py
+cd templates/scripts && python3 test_edge_cases.py
 
-# Run both
-python3 test_sdd.py && python3 test_edge_cases.py
+# Run MCP server tests
+cd mcp-server && python3 tests/test_sdd_mcp_server.py
+
+# Run MCP tests with pytest
+cd mcp-server && python3 -m pytest tests/ -v
+
+# Run all tests
+python3 templates/scripts/test_sdd.py && \
+python3 templates/scripts/test_edge_cases.py && \
+python3 mcp-server/tests/test_sdd_mcp_server.py
 ```
 
 ---
@@ -180,10 +207,11 @@ python3 test_sdd.py && python3 test_edge_cases.py
 ### Ready for Production
 
 The framework is production-ready with:
-- All 81 tests passing
+- All 102 tests passing
 - Comprehensive error handling
 - Graceful degradation on edge cases
 - Concurrent operation safety
+- MCP server for AI assistant integration
 
 ### Future Considerations
 
@@ -196,6 +224,26 @@ The framework is production-ready with:
 ---
 
 ## Changelog
+
+### v1.6.0 (2026-01-09)
+
+**New Features:**
+- MCP (Model Context Protocol) server for Claude integration
+- 14 tools exposed via MCP protocol
+- Structured Pydantic responses for all tools
+- Support for stdio transport
+
+**MCP Tools:**
+- Project management: `sdd_init`, `sdd_status`
+- Spec management: `sdd_new_spec`, `sdd_lint`, `sdd_lint_all`
+- Dependency analysis: `sdd_deps`, `sdd_waves`, `sdd_impact`
+- Traceability: `sdd_trace`
+- Code generation: `sdd_decompose`, `sdd_generate_tests`, `sdd_generate_impl`
+- CI/Validation: `sdd_ci_check`, `sdd_validate`
+
+**Tests:**
+- Added 21 MCP server tests
+- Both pytest and direct execution supported
 
 ### v1.5.1 (2026-01-09)
 
