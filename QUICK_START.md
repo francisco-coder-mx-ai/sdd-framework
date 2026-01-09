@@ -211,6 +211,8 @@ python3 sdd.py auto-execute specs/api/users.md
 | Trace requirements | `python3 sdd.py trace <spec>` |
 | Trace all specs | `python3 sdd.py trace-all` |
 | Find orphan code | `python3 sdd.py orphans` |
+| CI/CD checks | `python3 sdd.py ci-check` |
+| Setup CI/CD | `python3 sdd.py ci-setup --platform both` |
 | Check coverage | `python3 sdd.py coverage` |
 | Full validation | `python3 sdd.py full-check` |
 

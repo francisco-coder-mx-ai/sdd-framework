@@ -47,6 +47,274 @@ class LogLevel(Enum):
     SUCCESS = "SUCCESS"
 
 
+class ExitCode(Enum):
+    """Standard exit codes for CI/CD integration."""
+    SUCCESS = 0
+    GENERAL_ERROR = 1
+    LINT_FAILED = 2
+    COVERAGE_BELOW_THRESHOLD = 3
+    CIRCULAR_DEPENDENCY = 4
+    SPEC_INVALID = 5
+    ORPHAN_CODE_FOUND = 6
+    MISSING_SPEC = 7
+    TEST_FAILED = 8
+    CONFIG_ERROR = 9
+
+
+# =============================================================================
+# CI/CD INTEGRATION
+# =============================================================================
+
+@dataclass
+class CIConfig:
+    """Configuration for CI/CD mode."""
+    enabled: bool = False
+    no_color: bool = False
+    quiet: bool = False  # Minimal output
+    fail_fast: bool = False  # Exit on first failure
+    output_format: str = "text"  # text, json, junit
+    lint_threshold: int = 70  # Min lint score to pass
+    coverage_threshold: int = 80  # Min coverage to pass
+    allow_orphans: bool = False  # Allow orphan code
+    allow_circular: bool = False  # Allow circular dependencies
+
+    @classmethod
+    def from_env(cls) -> 'CIConfig':
+        """Create config from environment variables."""
+        return cls(
+            enabled=os.environ.get('CI', '').lower() in ('true', '1', 'yes') or
+                    os.environ.get('SDD_CI', '').lower() in ('true', '1', 'yes'),
+            no_color=os.environ.get('NO_COLOR', '') != '' or
+                     os.environ.get('SDD_NO_COLOR', '').lower() in ('true', '1', 'yes'),
+            quiet=os.environ.get('SDD_QUIET', '').lower() in ('true', '1', 'yes'),
+            fail_fast=os.environ.get('SDD_FAIL_FAST', '').lower() in ('true', '1', 'yes'),
+            output_format=os.environ.get('SDD_OUTPUT_FORMAT', 'text'),
+            lint_threshold=int(os.environ.get('SDD_LINT_THRESHOLD', '70')),
+            coverage_threshold=int(os.environ.get('SDD_COVERAGE_THRESHOLD', '80')),
+            allow_orphans=os.environ.get('SDD_ALLOW_ORPHANS', '').lower() in ('true', '1', 'yes'),
+            allow_circular=os.environ.get('SDD_ALLOW_CIRCULAR', '').lower() in ('true', '1', 'yes'),
+        )
+
+
+class CIOutput:
+    """CI-friendly output formatter."""
+
+    def __init__(self, config: CIConfig):
+        self.config = config
+        self._annotations: List[Dict] = []
+
+    def _strip_color(self, text: str) -> str:
+        """Remove ANSI color codes from text."""
+        import re
+        return re.sub(r'\x1b\[[0-9;]*m', '', text)
+
+    def _strip_emoji(self, text: str) -> str:
+        """Remove emoji from text for cleaner CI output."""
+        import re
+        emoji_pattern = re.compile("["
+            u"\U0001F600-\U0001F64F"  # emoticons
+            u"\U0001F300-\U0001F5FF"  # symbols & pictographs
+            u"\U0001F680-\U0001F6FF"  # transport & map symbols
+            u"\U0001F700-\U0001F77F"  # alchemical symbols
+            u"\U0001F780-\U0001F7FF"  # Geometric Shapes Extended
+            u"\U0001F800-\U0001F8FF"  # Supplemental Arrows-C
+            u"\U0001F900-\U0001F9FF"  # Supplemental Symbols and Pictographs
+            u"\U0001FA00-\U0001FA6F"  # Chess Symbols
+            u"\U0001FA70-\U0001FAFF"  # Symbols and Pictographs Extended-A
+            u"\U00002702-\U000027B0"  # Dingbats
+            u"\U000024C2-\U0001F251"
+            "]+", flags=re.UNICODE)
+        return emoji_pattern.sub('', text)
+
+    def print(self, message: str, level: str = "info"):
+        """Print message with CI formatting."""
+        if self.config.quiet and level not in ("error", "warning"):
+            return
+
+        if self.config.no_color:
+            message = self._strip_color(message)
+            message = self._strip_emoji(message)
+
+        print(message)
+
+    def error(self, message: str, file: str = None, line: int = None, col: int = None):
+        """Output error in CI-compatible format."""
+        if self.config.no_color:
+            message = self._strip_emoji(message)
+
+        # GitHub Actions format
+        if os.environ.get('GITHUB_ACTIONS'):
+            loc = ""
+            if file:
+                loc = f"file={file}"
+                if line:
+                    loc += f",line={line}"
+                    if col:
+                        loc += f",col={col}"
+            print(f"::error {loc}::{message}")
+        # GitLab CI format (uses ANSI colors, handled by their system)
+        elif os.environ.get('GITLAB_CI'):
+            print(f"\033[31mERROR\033[0m: {message}")
+            if file:
+                print(f"  File: {file}")
+                if line:
+                    print(f"  Line: {line}")
+        else:
+            print(f"ERROR: {message}")
+
+        self._annotations.append({
+            "type": "error",
+            "message": message,
+            "file": file,
+            "line": line,
+            "col": col
+        })
+
+    def warning(self, message: str, file: str = None, line: int = None, col: int = None):
+        """Output warning in CI-compatible format."""
+        if self.config.no_color:
+            message = self._strip_emoji(message)
+
+        if os.environ.get('GITHUB_ACTIONS'):
+            loc = ""
+            if file:
+                loc = f"file={file}"
+                if line:
+                    loc += f",line={line}"
+                    if col:
+                        loc += f",col={col}"
+            print(f"::warning {loc}::{message}")
+        elif os.environ.get('GITLAB_CI'):
+            print(f"\033[33mWARNING\033[0m: {message}")
+            if file:
+                print(f"  File: {file}")
+        else:
+            print(f"WARNING: {message}")
+
+        self._annotations.append({
+            "type": "warning",
+            "message": message,
+            "file": file,
+            "line": line,
+            "col": col
+        })
+
+    def notice(self, message: str):
+        """Output notice/info in CI-compatible format."""
+        if self.config.quiet:
+            return
+        if self.config.no_color:
+            message = self._strip_emoji(message)
+
+        if os.environ.get('GITHUB_ACTIONS'):
+            print(f"::notice::{message}")
+        else:
+            print(f"INFO: {message}")
+
+    def group_start(self, title: str):
+        """Start a collapsible group (GitHub Actions)."""
+        if os.environ.get('GITHUB_ACTIONS'):
+            print(f"::group::{title}")
+        elif os.environ.get('GITLAB_CI'):
+            # GitLab uses section markers
+            section_id = title.lower().replace(' ', '_')[:20]
+            print(f"\033[0Ksection_start:{int(time.time())}:{section_id}\r\033[0K{title}")
+        else:
+            print(f"\n--- {title} ---")
+
+    def group_end(self, title: str = ""):
+        """End a collapsible group."""
+        if os.environ.get('GITHUB_ACTIONS'):
+            print("::endgroup::")
+        elif os.environ.get('GITLAB_CI'):
+            section_id = title.lower().replace(' ', '_')[:20] if title else "section"
+            print(f"\033[0Ksection_end:{int(time.time())}:{section_id}\r\033[0K")
+
+    def set_output(self, name: str, value: str):
+        """Set output variable for GitHub Actions."""
+        if os.environ.get('GITHUB_ACTIONS'):
+            # Use environment file method (newer)
+            github_output = os.environ.get('GITHUB_OUTPUT')
+            if github_output:
+                with open(github_output, 'a') as f:
+                    f.write(f"{name}={value}\n")
+            else:
+                # Fallback to deprecated method
+                print(f"::set-output name={name}::{value}")
+
+    def summary(self, markdown: str):
+        """Write to GitHub Actions job summary."""
+        if os.environ.get('GITHUB_ACTIONS'):
+            summary_file = os.environ.get('GITHUB_STEP_SUMMARY')
+            if summary_file:
+                with open(summary_file, 'a') as f:
+                    f.write(markdown + "\n")
+
+    def to_junit_xml(self, test_results: List[Dict]) -> str:
+        """Convert results to JUnit XML format for CI systems."""
+        xml_parts = ['<?xml version="1.0" encoding="UTF-8"?>']
+        xml_parts.append('<testsuites>')
+
+        # Group by spec/file
+        by_file: Dict[str, List[Dict]] = {}
+        for result in test_results:
+            file = result.get('file', 'unknown')
+            if file not in by_file:
+                by_file[file] = []
+            by_file[file].append(result)
+
+        for file, results in by_file.items():
+            failures = sum(1 for r in results if r.get('status') == 'failed')
+            xml_parts.append(
+                f'  <testsuite name="{file}" tests="{len(results)}" '
+                f'failures="{failures}" errors="0">'
+            )
+
+            for result in results:
+                name = result.get('name', 'test')
+                status = result.get('status', 'passed')
+
+                xml_parts.append(f'    <testcase name="{name}" classname="{file}">')
+
+                if status == 'failed':
+                    message = result.get('message', 'Test failed')
+                    xml_parts.append(f'      <failure message="{message}"></failure>')
+                elif status == 'skipped':
+                    xml_parts.append('      <skipped/>')
+
+                xml_parts.append('    </testcase>')
+
+            xml_parts.append('  </testsuite>')
+
+        xml_parts.append('</testsuites>')
+        return '\n'.join(xml_parts)
+
+    def get_annotations(self) -> List[Dict]:
+        """Get all collected annotations."""
+        return self._annotations
+
+
+@dataclass
+class CICheckResult:
+    """Result of a CI check."""
+    name: str
+    passed: bool
+    exit_code: int
+    message: str
+    details: Dict = field(default_factory=dict)
+    annotations: List[Dict] = field(default_factory=list)
+
+    def to_dict(self) -> Dict:
+        return {
+            "name": self.name,
+            "passed": self.passed,
+            "exit_code": self.exit_code,
+            "message": self.message,
+            "details": self.details,
+            "annotations": self.annotations
+        }
+
+
 # =============================================================================
 # EXECUTION LOGGING & METRICS
 # =============================================================================
@@ -1083,6 +1351,10 @@ class DependencyGraph:
                 dfs(node, [])
 
         return cycles
+
+    def find_cycles(self) -> List[List[str]]:
+        """Alias for detect_circular_dependencies (for CI/CD compatibility)."""
+        return self.detect_circular_dependencies()
 
     def get_execution_order(self) -> List[List[str]]:
         """
@@ -4097,6 +4369,15 @@ def main():
     parser = argparse.ArgumentParser(
         description="SDD Framework - Spec-Driven Development Automation"
     )
+
+    # Global CI/CD flags
+    parser.add_argument("--ci", action="store_true",
+                        help="Enable CI mode (auto-detected from CI env var)")
+    parser.add_argument("--no-color", action="store_true",
+                        help="Disable colored output")
+    parser.add_argument("--quiet", "-q", action="store_true",
+                        help="Minimal output (errors and warnings only)")
+
     subparsers = parser.add_subparsers(dest="command", help="Commands")
 
     # new-spec command
@@ -4226,12 +4507,47 @@ def main():
     orphans_parser = subparsers.add_parser("orphans", help="Find code with no traceability to specs")
     orphans_parser.add_argument("--json", action="store_true", help="Output as JSON")
     orphans_parser.add_argument("--verbose", "-v", action="store_true", help="Show context for each orphan")
+    orphans_parser.add_argument("--fail", action="store_true", help="Exit with error if orphans found")
+
+    # ci-check command - run all CI checks
+    ci_check_parser = subparsers.add_parser("ci-check", help="Run all CI/CD checks (lint, trace, deps)")
+    ci_check_parser.add_argument("--lint-threshold", type=int, default=70,
+                                  help="Minimum lint score to pass (default: 70)")
+    ci_check_parser.add_argument("--coverage-threshold", type=int, default=80,
+                                  help="Minimum traceability coverage to pass (default: 80)")
+    ci_check_parser.add_argument("--allow-orphans", action="store_true",
+                                  help="Don't fail on orphan code")
+    ci_check_parser.add_argument("--allow-circular", action="store_true",
+                                  help="Don't fail on circular dependencies")
+    ci_check_parser.add_argument("--json", action="store_true", help="Output as JSON")
+    ci_check_parser.add_argument("--junit", action="store_true",
+                                  help="Output as JUnit XML (for CI test results)")
+
+    # ci-setup command - set up CI/CD templates
+    ci_setup_parser = subparsers.add_parser("ci-setup", help="Set up CI/CD integration")
+    ci_setup_parser.add_argument("--platform", choices=["github", "gitlab", "both"],
+                                  default="both", help="CI platform to set up")
+    ci_setup_parser.add_argument("--pre-commit", action="store_true",
+                                  help="Also install pre-commit hooks")
+    ci_setup_parser.add_argument("--force", action="store_true",
+                                  help="Overwrite existing files")
 
     args = parser.parse_args()
 
     if not args.command:
         parser.print_help()
         return
+
+    # Initialize CI configuration
+    ci_config = CIConfig.from_env()
+    if hasattr(args, 'ci') and args.ci:
+        ci_config.enabled = True
+    if hasattr(args, 'no_color') and args.no_color:
+        ci_config.no_color = True
+    if hasattr(args, 'quiet') and args.quiet:
+        ci_config.quiet = True
+
+    ci_output = CIOutput(ci_config)
 
     sdd = SDDFramework()
 
@@ -5056,6 +5372,610 @@ def main():
                         print("   • Remove references to deleted requirements")
 
                 print("\n" + "=" * 60)
+
+                # Exit with error if --fail and orphans found
+                if hasattr(args, 'fail') and args.fail and total_orphans > 0:
+                    sys.exit(ExitCode.ORPHAN_CODE_FOUND.value)
+
+        except Exception as e:
+            print(f"Error: {e}")
+            import traceback
+            traceback.print_exc()
+            sys.exit(1)
+
+    elif args.command == "ci-check":
+        """Run comprehensive CI/CD checks."""
+        try:
+            results: List[CICheckResult] = []
+            all_passed = True
+
+            ci_output.group_start("SDD CI/CD Checks")
+
+            # 1. Lint all specs
+            ci_output.group_start("Spec Linting")
+            try:
+                linter = SpecLinter(sdd.specs_dir)
+                lint_results = linter.lint_all()
+
+                if lint_results:
+                    passed = sum(1 for r in lint_results.values() if r.valid and r.score >= args.lint_threshold)
+                    failed = len(lint_results) - passed
+                    avg_score = sum(r.score for r in lint_results.values()) // len(lint_results)
+
+                    lint_passed = failed == 0
+
+                    for path, result in lint_results.items():
+                        if not result.valid or result.score < args.lint_threshold:
+                            for issue in result.errors:
+                                ci_output.error(
+                                    f"[{issue.code}] {issue.message}",
+                                    file=path,
+                                    line=issue.line
+                                )
+                            for issue in result.warnings[:3]:
+                                ci_output.warning(
+                                    f"[{issue.code}] {issue.message}",
+                                    file=path,
+                                    line=issue.line
+                                )
+
+                    results.append(CICheckResult(
+                        name="lint",
+                        passed=lint_passed,
+                        exit_code=ExitCode.SUCCESS.value if lint_passed else ExitCode.LINT_FAILED.value,
+                        message=f"{passed}/{len(lint_results)} specs passed (avg score: {avg_score})",
+                        details={
+                            "total": len(lint_results),
+                            "passed": passed,
+                            "failed": failed,
+                            "avg_score": avg_score,
+                            "threshold": args.lint_threshold
+                        }
+                    ))
+
+                    if not lint_passed:
+                        all_passed = False
+                else:
+                    results.append(CICheckResult(
+                        name="lint",
+                        passed=True,
+                        exit_code=ExitCode.SUCCESS.value,
+                        message="No specs found to lint",
+                        details={}
+                    ))
+            except Exception as e:
+                results.append(CICheckResult(
+                    name="lint",
+                    passed=False,
+                    exit_code=ExitCode.GENERAL_ERROR.value,
+                    message=f"Lint failed: {str(e)}",
+                    details={}
+                ))
+                all_passed = False
+            ci_output.group_end("Spec Linting")
+
+            # 2. Check dependencies for circular refs
+            ci_output.group_start("Dependency Analysis")
+            try:
+                graph = DependencyGraph(sdd.specs_dir)
+                cycles = graph.find_cycles()
+
+                deps_passed = len(cycles) == 0 or args.allow_circular
+
+                if cycles and not args.allow_circular:
+                    for cycle in cycles:
+                        ci_output.error(f"Circular dependency: {' -> '.join(cycle)}")
+
+                results.append(CICheckResult(
+                    name="dependencies",
+                    passed=deps_passed,
+                    exit_code=ExitCode.SUCCESS.value if deps_passed else ExitCode.CIRCULAR_DEPENDENCY.value,
+                    message=f"{'No circular dependencies' if len(cycles) == 0 else f'{len(cycles)} circular dependencies found'}",
+                    details={
+                        "total_specs": len(graph.nodes),
+                        "total_deps": len(graph.edges),
+                        "cycles": len(cycles)
+                    }
+                ))
+
+                if not deps_passed:
+                    all_passed = False
+            except Exception as e:
+                results.append(CICheckResult(
+                    name="dependencies",
+                    passed=False,
+                    exit_code=ExitCode.GENERAL_ERROR.value,
+                    message=f"Dependency check failed: {str(e)}",
+                    details={}
+                ))
+                all_passed = False
+            ci_output.group_end("Dependency Analysis")
+
+            # 3. Trace requirements
+            ci_output.group_start("Requirement Traceability")
+            try:
+                tracer = RequirementTracer(sdd.project_root)
+                matrices = tracer.build_matrix_all()
+
+                if matrices:
+                    total_reqs = sum(m.total_requirements for m in matrices.values())
+                    total_traced = sum(m.complete_count for m in matrices.values())
+                    avg_coverage = round(sum(m.coverage_percent for m in matrices.values()) / len(matrices), 1)
+
+                    trace_passed = avg_coverage >= args.coverage_threshold
+
+                    if not trace_passed:
+                        for path, matrix in matrices.items():
+                            if matrix.coverage_percent < args.coverage_threshold:
+                                ci_output.warning(
+                                    f"Coverage {matrix.coverage_percent}% below threshold {args.coverage_threshold}%",
+                                    file=path
+                                )
+                                for entry in matrix.entries:
+                                    if entry.status != "complete":
+                                        ci_output.warning(
+                                            f"{entry.requirement.id}: {entry.status}",
+                                            file=path,
+                                            line=entry.requirement.line_number
+                                        )
+
+                    results.append(CICheckResult(
+                        name="traceability",
+                        passed=trace_passed,
+                        exit_code=ExitCode.SUCCESS.value if trace_passed else ExitCode.COVERAGE_BELOW_THRESHOLD.value,
+                        message=f"{total_traced}/{total_reqs} requirements traced ({avg_coverage}% coverage)",
+                        details={
+                            "total_requirements": total_reqs,
+                            "traced": total_traced,
+                            "coverage_percent": avg_coverage,
+                            "threshold": args.coverage_threshold
+                        }
+                    ))
+
+                    if not trace_passed:
+                        all_passed = False
+                else:
+                    results.append(CICheckResult(
+                        name="traceability",
+                        passed=True,
+                        exit_code=ExitCode.SUCCESS.value,
+                        message="No requirements to trace",
+                        details={}
+                    ))
+            except Exception as e:
+                results.append(CICheckResult(
+                    name="traceability",
+                    passed=False,
+                    exit_code=ExitCode.GENERAL_ERROR.value,
+                    message=f"Traceability check failed: {str(e)}",
+                    details={}
+                ))
+                all_passed = False
+            ci_output.group_end("Requirement Traceability")
+
+            # 4. Check for orphan code
+            if not args.allow_orphans:
+                ci_output.group_start("Orphan Code Detection")
+                try:
+                    tracer = RequirementTracer(sdd.project_root)
+                    orphans = tracer.find_orphan_code()
+                    total_orphans = sum(len(v) for v in orphans.values())
+
+                    orphan_passed = total_orphans == 0
+
+                    if not orphan_passed:
+                        for orphan in orphans.get("orphan_tests", [])[:5]:
+                            ci_output.warning(
+                                f"Test without traceability: {orphan.reason}",
+                                file=orphan.file_path,
+                                line=orphan.line_number
+                            )
+                        for orphan in orphans.get("unknown_refs", [])[:5]:
+                            ci_output.warning(
+                                f"Unknown requirement reference: {orphan.name}",
+                                file=orphan.file_path,
+                                line=orphan.line_number
+                            )
+
+                    results.append(CICheckResult(
+                        name="orphans",
+                        passed=orphan_passed,
+                        exit_code=ExitCode.SUCCESS.value if orphan_passed else ExitCode.ORPHAN_CODE_FOUND.value,
+                        message=f"{'No orphan code found' if orphan_passed else f'{total_orphans} orphan code issues'}",
+                        details={
+                            "total": total_orphans,
+                            "orphan_tests": len(orphans.get("orphan_tests", [])),
+                            "orphan_impl": len(orphans.get("orphan_impl", [])),
+                            "unknown_refs": len(orphans.get("unknown_refs", []))
+                        }
+                    ))
+
+                    if not orphan_passed:
+                        all_passed = False
+                except Exception as e:
+                    results.append(CICheckResult(
+                        name="orphans",
+                        passed=False,
+                        exit_code=ExitCode.GENERAL_ERROR.value,
+                        message=f"Orphan check failed: {str(e)}",
+                        details={}
+                    ))
+                    all_passed = False
+                ci_output.group_end("Orphan Code Detection")
+
+            ci_output.group_end("SDD CI/CD Checks")
+
+            # Output results
+            if args.json:
+                output = {
+                    "passed": all_passed,
+                    "exit_code": ExitCode.SUCCESS.value if all_passed else max(r.exit_code for r in results),
+                    "checks": [r.to_dict() for r in results],
+                    "summary": {
+                        "total_checks": len(results),
+                        "passed_checks": sum(1 for r in results if r.passed),
+                        "failed_checks": sum(1 for r in results if not r.passed)
+                    }
+                }
+                print(json.dumps(output, indent=2))
+            elif args.junit:
+                # Convert to JUnit XML format
+                test_results = []
+                for r in results:
+                    test_results.append({
+                        "file": "sdd",
+                        "name": r.name,
+                        "status": "passed" if r.passed else "failed",
+                        "message": r.message
+                    })
+                print(ci_output.to_junit_xml(test_results))
+            else:
+                print("\n" + "=" * 60)
+                print("SDD CI/CD CHECK RESULTS")
+                print("=" * 60)
+
+                for r in results:
+                    icon = "✅" if r.passed else "❌"
+                    print(f"\n{icon} {r.name.upper()}")
+                    print(f"   {r.message}")
+                    if r.details:
+                        for k, v in r.details.items():
+                            if k not in ("annotations",):
+                                print(f"   • {k}: {v}")
+
+                print("\n" + "-" * 60)
+                passed_count = sum(1 for r in results if r.passed)
+                total_count = len(results)
+                status = "✅ ALL CHECKS PASSED" if all_passed else "❌ SOME CHECKS FAILED"
+                print(f"\n{status} ({passed_count}/{total_count})")
+                print("=" * 60)
+
+            # Set GitHub Actions outputs
+            ci_output.set_output("passed", str(all_passed).lower())
+            ci_output.set_output("lint_score", str(next((r.details.get("avg_score", 0) for r in results if r.name == "lint"), 0)))
+            ci_output.set_output("coverage", str(next((r.details.get("coverage_percent", 0) for r in results if r.name == "traceability"), 0)))
+
+            # Write GitHub Actions summary
+            if os.environ.get('GITHUB_ACTIONS'):
+                summary_md = f"""## SDD CI/CD Check Results
+
+| Check | Status | Details |
+|-------|--------|---------|
+"""
+                for r in results:
+                    icon = "✅" if r.passed else "❌"
+                    summary_md += f"| {r.name} | {icon} | {r.message} |\n"
+
+                summary_md += f"\n**Overall: {'✅ Passed' if all_passed else '❌ Failed'}**"
+                ci_output.summary(summary_md)
+
+            if not all_passed:
+                sys.exit(max(r.exit_code for r in results))
+
+        except Exception as e:
+            ci_output.error(f"CI check failed: {str(e)}")
+            import traceback
+            traceback.print_exc()
+            sys.exit(ExitCode.GENERAL_ERROR.value)
+
+    elif args.command == "ci-setup":
+        """Set up CI/CD integration files."""
+        try:
+            created_files = []
+
+            # GitHub Actions workflow
+            if args.platform in ("github", "both"):
+                github_dir = sdd.project_root / ".github" / "workflows"
+                github_dir.mkdir(parents=True, exist_ok=True)
+                github_file = github_dir / "sdd-check.yml"
+
+                if github_file.exists() and not args.force:
+                    print(f"⚠️  {github_file} already exists (use --force to overwrite)")
+                else:
+                    github_workflow = '''# SDD Framework - GitHub Actions Workflow
+# Automatically validates specs, checks traceability, and enforces quality gates
+
+name: SDD Checks
+
+on:
+  push:
+    branches: [main, master, develop]
+    paths:
+      - 'specs/**'
+      - 'src/**'
+      - 'tests/**'
+      - 'sdd.py'
+  pull_request:
+    branches: [main, master, develop]
+    paths:
+      - 'specs/**'
+      - 'src/**'
+      - 'tests/**'
+      - 'sdd.py'
+
+jobs:
+  sdd-check:
+    name: SDD Quality Gates
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run SDD CI Checks
+        id: sdd
+        run: |
+          python3 sdd.py ci-check \\
+            --lint-threshold 70 \\
+            --coverage-threshold 80
+        continue-on-error: true
+
+      - name: Upload lint results
+        if: always()
+        run: |
+          python3 sdd.py lint-all --json > sdd-lint-results.json || true
+
+      - name: Upload traceability report
+        if: always()
+        run: |
+          python3 sdd.py trace-all --json > sdd-trace-results.json || true
+
+      - name: Comment PR with results
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+
+            let lintData = {};
+            let traceData = {};
+
+            try {
+              lintData = JSON.parse(fs.readFileSync('sdd-lint-results.json', 'utf8'));
+            } catch (e) {}
+
+            try {
+              traceData = JSON.parse(fs.readFileSync('sdd-trace-results.json', 'utf8'));
+            } catch (e) {}
+
+            const lintScore = lintData.summary?.average_score || 'N/A';
+            const coverage = traceData.summary?.average_coverage || 'N/A';
+            const lintPassed = (lintData.summary?.failed || 0) === 0;
+            const tracePassed = (traceData.summary?.average_coverage || 0) >= 80;
+
+            const body = `## SDD Quality Report
+
+            | Metric | Value | Status |
+            |--------|-------|--------|
+            | Lint Score | ${lintScore}/100 | ${lintPassed ? '✅' : '❌'} |
+            | Traceability | ${coverage}% | ${tracePassed ? '✅' : '❌'} |
+
+            <details>
+            <summary>Details</summary>
+
+            ### Specs Analyzed
+            - Total: ${lintData.summary?.total || 0}
+            - Passed: ${lintData.summary?.passed || 0}
+            - Failed: ${lintData.summary?.failed || 0}
+
+            ### Requirements
+            - Total: ${traceData.summary?.total_requirements || 0}
+            - Traced: ${traceData.summary?.fully_traced || 0}
+
+            </details>
+
+            ---
+            *Generated by SDD Framework*`;
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: body
+            });
+
+      - name: Fail if checks failed
+        if: steps.sdd.outcome == 'failure'
+        run: exit 1
+'''
+                    github_file.write_text(github_workflow)
+                    created_files.append(str(github_file))
+                    print(f"✅ Created {github_file}")
+
+            # GitLab CI configuration
+            if args.platform in ("gitlab", "both"):
+                gitlab_file = sdd.project_root / ".gitlab-ci-sdd.yml"
+
+                if gitlab_file.exists() and not args.force:
+                    print(f"⚠️  {gitlab_file} already exists (use --force to overwrite)")
+                else:
+                    gitlab_config = '''# SDD Framework - GitLab CI Configuration
+# Include this in your .gitlab-ci.yml with: include: '.gitlab-ci-sdd.yml'
+
+stages:
+  - validate
+
+variables:
+  SDD_LINT_THRESHOLD: "70"
+  SDD_COVERAGE_THRESHOLD: "80"
+
+.sdd-base:
+  image: python:3.11-slim
+  before_script:
+    - pip install --quiet pyyaml || true
+
+sdd:lint:
+  extends: .sdd-base
+  stage: validate
+  script:
+    - python3 sdd.py lint-all --min-score ${SDD_LINT_THRESHOLD}
+  rules:
+    - changes:
+        - specs/**/*
+        - sdd.py
+  artifacts:
+    reports:
+      codequality: sdd-lint-report.json
+    when: always
+  allow_failure: false
+
+sdd:trace:
+  extends: .sdd-base
+  stage: validate
+  script:
+    - python3 sdd.py trace-all --min-coverage ${SDD_COVERAGE_THRESHOLD}
+  rules:
+    - changes:
+        - specs/**/*
+        - src/**/*
+        - tests/**/*
+  allow_failure: false
+
+sdd:deps:
+  extends: .sdd-base
+  stage: validate
+  script:
+    - python3 sdd.py deps
+    - |
+      if python3 -c "
+      import sys
+      sys.path.insert(0, '.')
+      from sdd import DependencyGraph, SDDFramework
+      sdd = SDDFramework()
+      graph = DependencyGraph(sdd.specs_dir)
+      cycles = graph.find_cycles()
+      sys.exit(1 if cycles else 0)
+      "; then
+        echo 'No circular dependencies'
+      else
+        echo 'Circular dependencies detected!'
+        exit 1
+      fi
+  rules:
+    - changes:
+        - specs/**/*
+  allow_failure: false
+
+sdd:full-check:
+  extends: .sdd-base
+  stage: validate
+  script:
+    - python3 sdd.py ci-check --lint-threshold ${SDD_LINT_THRESHOLD} --coverage-threshold ${SDD_COVERAGE_THRESHOLD}
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  artifacts:
+    paths:
+      - sdd-ci-results.json
+    when: always
+'''
+                    gitlab_file.write_text(gitlab_config)
+                    created_files.append(str(gitlab_file))
+                    print(f"✅ Created {gitlab_file}")
+
+                    # Also suggest how to include it
+                    print("\n💡 Add this to your .gitlab-ci.yml:")
+                    print("   include: '.gitlab-ci-sdd.yml'")
+
+            # Pre-commit hooks
+            if args.pre_commit:
+                precommit_file = sdd.project_root / ".pre-commit-config.yaml"
+
+                if precommit_file.exists() and not args.force:
+                    print(f"⚠️  {precommit_file} already exists (use --force to overwrite)")
+                    print("💡 You can manually add the SDD hooks to your existing config")
+                else:
+                    precommit_config = '''# Pre-commit hooks including SDD Framework checks
+# Install: pip install pre-commit && pre-commit install
+
+repos:
+  # Standard pre-commit hooks
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.5.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-json
+      - id: check-merge-conflict
+
+  # SDD Framework hooks (local)
+  - repo: local
+    hooks:
+      - id: sdd-lint-specs
+        name: SDD Lint Specs
+        entry: python3 sdd.py lint
+        language: system
+        files: ^specs/.*\\.md$
+        pass_filenames: true
+
+      - id: sdd-check-deps
+        name: SDD Check Dependencies
+        entry: python3 sdd.py deps
+        language: system
+        files: ^specs/.*\\.md$
+        pass_filenames: false
+        always_run: false
+
+      - id: sdd-trace-changed
+        name: SDD Trace Requirements
+        entry: bash -c 'python3 sdd.py trace-all --min-coverage 0 || true'
+        language: system
+        files: ^(specs|src|tests)/.*$
+        pass_filenames: false
+        verbose: true
+'''
+                    precommit_file.write_text(precommit_config)
+                    created_files.append(str(precommit_file))
+                    print(f"✅ Created {precommit_file}")
+                    print("\n💡 Install hooks with: pre-commit install")
+
+            # Summary
+            if created_files:
+                print("\n" + "=" * 60)
+                print("CI/CD SETUP COMPLETE")
+                print("=" * 60)
+                print(f"\nCreated {len(created_files)} file(s):")
+                for f in created_files:
+                    print(f"  • {f}")
+
+                print("\n📋 Next steps:")
+                if args.platform in ("github", "both"):
+                    print("  1. Commit .github/workflows/sdd-check.yml")
+                    print("  2. Push to GitHub - workflows will run automatically")
+                if args.platform in ("gitlab", "both"):
+                    print("  1. Add 'include: .gitlab-ci-sdd.yml' to .gitlab-ci.yml")
+                    print("  2. Commit and push to GitLab")
+                if args.pre_commit:
+                    print("  1. Run: pip install pre-commit")
+                    print("  2. Run: pre-commit install")
+                print("\n" + "=" * 60)
+            else:
+                print("\n⚠️  No files created. Use --force to overwrite existing files.")
 
         except Exception as e:
             print(f"Error: {e}")

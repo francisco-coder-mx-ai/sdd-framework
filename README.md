@@ -142,6 +142,28 @@ your-project/
 | `status` | Show project status |
 | `history` | Show execution history |
 
+### CI/CD Integration
+
+| Command | Description |
+|---------|-------------|
+| `ci-check` | Run all CI checks (lint, deps, trace, orphans) |
+| `ci-check --lint-threshold 80` | Set minimum lint score |
+| `ci-check --coverage-threshold 90` | Set minimum coverage |
+| `ci-check --json` | Output as JSON for CI systems |
+| `ci-check --junit` | Output as JUnit XML for test reporters |
+| `ci-setup` | Generate CI/CD configuration files |
+| `ci-setup --platform github` | GitHub Actions only |
+| `ci-setup --platform gitlab` | GitLab CI only |
+| `ci-setup --pre-commit` | Include pre-commit hooks |
+
+### Global Flags
+
+| Flag | Description |
+|------|-------------|
+| `--ci` | Enable CI mode (auto-detected from CI env var) |
+| `--no-color` | Disable colored output |
+| `--quiet` | Minimal output (errors and warnings only) |
+
 ## Spec Linting
 
 The linter checks specs against 15 quality rules:
@@ -386,6 +408,77 @@ describe('REQ-001: User creation works', () => { ... });
 export function createUser() { ... }
 ```
 
+## CI/CD Integration
+
+Automatic quality gates for your CI/CD pipeline.
+
+### Quick Setup
+
+```bash
+# Generate CI configuration files
+python3 sdd.py ci-setup --platform both --pre-commit
+```
+
+This creates:
+- `.github/workflows/sdd-check.yml` - GitHub Actions workflow
+- `.gitlab-ci-sdd.yml` - GitLab CI configuration
+- `.pre-commit-config.yaml` - Pre-commit hooks
+
+### Running CI Checks
+
+```bash
+# Run all checks
+python3 sdd.py ci-check
+
+# With custom thresholds
+python3 sdd.py ci-check --lint-threshold 80 --coverage-threshold 90
+
+# JSON output for CI systems
+python3 sdd.py ci-check --json
+
+# JUnit XML for test reporters
+python3 sdd.py ci-check --junit
+```
+
+### Exit Codes
+
+| Code | Name | Description |
+|------|------|-------------|
+| 0 | SUCCESS | All checks passed |
+| 1 | GENERAL_ERROR | Unexpected error |
+| 2 | LINT_FAILED | Spec lint score below threshold |
+| 3 | COVERAGE_BELOW_THRESHOLD | Traceability coverage too low |
+| 4 | CIRCULAR_DEPENDENCY | Circular dependencies detected |
+| 5 | SPEC_INVALID | Invalid spec format |
+| 6 | ORPHAN_CODE_FOUND | Code without spec references |
+
+### Environment Variables
+
+| Variable | Description |
+|----------|-------------|
+| `CI` | Auto-enables CI mode when set |
+| `SDD_LINT_THRESHOLD` | Default lint threshold (70) |
+| `SDD_COVERAGE_THRESHOLD` | Default coverage threshold (80) |
+| `NO_COLOR` | Disable colored output |
+| `SDD_QUIET` | Minimal output |
+
+### GitHub Actions Example
+
+```yaml
+- name: Run SDD Checks
+  run: python3 sdd.py ci-check --lint-threshold 70 --coverage-threshold 80
+```
+
+### GitLab CI Example
+
+```yaml
+include: '.gitlab-ci-sdd.yml'
+
+variables:
+  SDD_LINT_THRESHOLD: "80"
+  SDD_COVERAGE_THRESHOLD: "90"
+```
+
 ## Spec Format
 
 Every spec follows this structure:
@@ -505,6 +598,7 @@ MIT License
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 1.3.0 | 2026-01-09 | Added CI/CD Integration Kit (ci-check, ci-setup), GitHub/GitLab templates, pre-commit hooks |
 | 1.2.0 | 2026-01-09 | Added requirement traceability matrix (trace, trace-all, orphans), multi-format output |
 | 1.1.0 | 2025-01-09 | Added spec linting (15 rules), dependency graph, impact analysis, wave execution |
 | 1.0.0 | 2025-01-09 | Initial release with task decomposition, auto-execute, coverage tracking |

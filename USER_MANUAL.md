@@ -15,10 +15,11 @@
 9. [Code Generation](#code-generation)
 10. [Validation & Coverage](#validation--coverage)
 11. [Requirement Traceability](#requirement-traceability)
-12. [Integration with AI Assistants](#integration-with-ai-assistants)
-13. [Configuration](#configuration)
-14. [Troubleshooting](#troubleshooting)
-15. [Best Practices](#best-practices)
+12. [CI/CD Integration](#cicd-integration)
+13. [Integration with AI Assistants](#integration-with-ai-assistants)
+14. [Configuration](#configuration)
+15. [Troubleshooting](#troubleshooting)
+16. [Best Practices](#best-practices)
 
 ---
 
@@ -978,6 +979,194 @@ Example GitHub Actions workflow:
       exit 1
     fi
 ```
+
+---
+
+## CI/CD Integration
+
+The SDD Framework provides comprehensive CI/CD integration to enforce quality gates automatically.
+
+### Quick Setup
+
+```bash
+# Generate all CI configuration files
+python3 sdd.py ci-setup --platform both --pre-commit
+```
+
+This creates:
+- `.github/workflows/sdd-check.yml` - GitHub Actions workflow
+- `.gitlab-ci-sdd.yml` - GitLab CI configuration
+- `.pre-commit-config.yaml` - Pre-commit hooks
+
+### The ci-check Command
+
+Run all quality checks in one command:
+
+```bash
+python3 sdd.py ci-check
+```
+
+This runs:
+1. **Spec Linting** - All specs pass quality rules
+2. **Dependency Analysis** - No circular dependencies
+3. **Requirement Traceability** - Coverage meets threshold
+4. **Orphan Detection** - No untraced code
+
+### Output Formats
+
+```bash
+# Default ASCII output
+python3 sdd.py ci-check
+
+# JSON for programmatic use
+python3 sdd.py ci-check --json
+
+# JUnit XML for test reporters
+python3 sdd.py ci-check --junit
+```
+
+Example JSON output:
+```json
+{
+  "passed": true,
+  "exit_code": 0,
+  "checks": [
+    {
+      "name": "lint",
+      "passed": true,
+      "message": "5/5 specs passed (avg score: 85)",
+      "details": {"total": 5, "passed": 5, "avg_score": 85}
+    },
+    ...
+  ]
+}
+```
+
+### Configuring Thresholds
+
+```bash
+# Custom lint threshold (default: 70)
+python3 sdd.py ci-check --lint-threshold 80
+
+# Custom coverage threshold (default: 80)
+python3 sdd.py ci-check --coverage-threshold 90
+
+# Allow orphan code (not recommended)
+python3 sdd.py ci-check --allow-orphans
+
+# Allow circular dependencies (not recommended)
+python3 sdd.py ci-check --allow-circular
+```
+
+### Exit Codes
+
+| Code | Name | When |
+|------|------|------|
+| 0 | SUCCESS | All checks passed |
+| 1 | GENERAL_ERROR | Unexpected error occurred |
+| 2 | LINT_FAILED | Lint score below threshold |
+| 3 | COVERAGE_BELOW_THRESHOLD | Traceability coverage too low |
+| 4 | CIRCULAR_DEPENDENCY | Circular dependencies found |
+| 5 | SPEC_INVALID | Invalid spec format |
+| 6 | ORPHAN_CODE_FOUND | Code without spec references |
+
+### Environment Variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `CI` | - | Auto-enables CI mode when set to any value |
+| `SDD_CI` | - | Explicitly enable CI mode |
+| `SDD_LINT_THRESHOLD` | 70 | Default lint score threshold |
+| `SDD_COVERAGE_THRESHOLD` | 80 | Default coverage threshold |
+| `NO_COLOR` | - | Disable colored output |
+| `SDD_NO_COLOR` | - | Disable colored output |
+| `SDD_QUIET` | - | Minimal output (errors/warnings only) |
+| `SDD_FAIL_FAST` | - | Exit on first failure |
+
+### Global CLI Flags
+
+```bash
+# Enable CI mode explicitly
+python3 sdd.py --ci ci-check
+
+# Disable colors
+python3 sdd.py --no-color ci-check
+
+# Minimal output
+python3 sdd.py --quiet ci-check
+```
+
+### GitHub Actions
+
+The generated workflow (`.github/workflows/sdd-check.yml`):
+- Runs on push/PR to main branches
+- Checks only when specs/src/tests change
+- Comments on PRs with results
+- Sets outputs for downstream jobs
+
+Example customization:
+```yaml
+- name: Run SDD Checks
+  id: sdd
+  run: |
+    python3 sdd.py ci-check \
+      --lint-threshold 80 \
+      --coverage-threshold 90
+  continue-on-error: true
+
+- name: Fail on SDD issues
+  if: steps.sdd.outcome == 'failure'
+  run: exit 1
+```
+
+### GitLab CI
+
+The generated config (`.gitlab-ci-sdd.yml`):
+- Separate jobs for lint, trace, deps
+- Configurable via CI variables
+- Runs on merge requests
+
+Include in your `.gitlab-ci.yml`:
+```yaml
+include: '.gitlab-ci-sdd.yml'
+
+variables:
+  SDD_LINT_THRESHOLD: "80"
+  SDD_COVERAGE_THRESHOLD: "90"
+```
+
+### Pre-commit Hooks
+
+The generated config (`.pre-commit-config.yaml`):
+- Lints changed spec files
+- Checks dependencies
+- Traces requirements
+
+Install:
+```bash
+pip install pre-commit
+pre-commit install
+```
+
+### CI Output Features
+
+**GitHub Actions:**
+- Uses `::error::` and `::warning::` annotations
+- Creates collapsible groups with `::group::`
+- Sets step outputs via `$GITHUB_OUTPUT`
+- Writes job summary to `$GITHUB_STEP_SUMMARY`
+
+**GitLab CI:**
+- Uses section markers for collapsible logs
+- ANSI color codes for status
+
+### Best Practices
+
+1. **Start with low thresholds** - Set `--lint-threshold 50` initially, increase over time
+2. **Run on PRs** - Block merges that fail checks
+3. **Use pre-commit** - Catch issues before push
+4. **Monitor trends** - Track scores over time
+5. **Fix root causes** - Don't just increase thresholds
 
 ---
 
