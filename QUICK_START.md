@@ -213,6 +213,8 @@ python3 sdd.py auto-execute specs/api/users.md
 | Find orphan code | `python3 sdd.py orphans` |
 | CI/CD checks | `python3 sdd.py ci-check` |
 | Setup CI/CD | `python3 sdd.py ci-setup --platform both` |
+| Watch mode | `python3 sdd.py watch` |
+| Watch lint only | `python3 sdd.py watch --lint-only` |
 | Check coverage | `python3 sdd.py coverage` |
 | Full validation | `python3 sdd.py full-check` |
 

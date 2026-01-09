@@ -16,10 +16,11 @@
 10. [Validation & Coverage](#validation--coverage)
 11. [Requirement Traceability](#requirement-traceability)
 12. [CI/CD Integration](#cicd-integration)
-13. [Integration with AI Assistants](#integration-with-ai-assistants)
-14. [Configuration](#configuration)
-15. [Troubleshooting](#troubleshooting)
-16. [Best Practices](#best-practices)
+13. [Watch Mode](#watch-mode)
+14. [Integration with AI Assistants](#integration-with-ai-assistants)
+15. [Configuration](#configuration)
+16. [Troubleshooting](#troubleshooting)
+17. [Best Practices](#best-practices)
 
 ---
 
@@ -1167,6 +1168,110 @@ pre-commit install
 3. **Use pre-commit** - Catch issues before push
 4. **Monitor trends** - Track scores over time
 5. **Fix root causes** - Don't just increase thresholds
+
+---
+
+## Watch Mode
+
+Watch mode provides real-time monitoring of spec files with automatic validation on changes.
+
+### Starting Watch Mode
+
+```bash
+# Start with all checks (lint, deps, trace)
+python3 sdd.py watch
+
+# Watch with specific checks only
+python3 sdd.py watch --lint-only     # Only lint checks
+python3 sdd.py watch --deps-only     # Only dependency checks
+python3 sdd.py watch --trace-only    # Only traceability checks
+
+# Disable specific checks
+python3 sdd.py watch --no-lint       # Skip lint
+python3 sdd.py watch --no-deps       # Skip dependencies
+python3 sdd.py watch --no-trace      # Skip traceability
+```
+
+### Watch Options
+
+| Option | Description |
+|--------|-------------|
+| `--lint-only` | Only run lint checks |
+| `--deps-only` | Only run dependency checks |
+| `--trace-only` | Only run traceability checks |
+| `--no-lint` | Disable lint checks |
+| `--no-deps` | Disable dependency checks |
+| `--no-trace` | Disable traceability checks |
+| `--open` | Auto-open HTML reports on failures |
+| `--debounce <ms>` | Set debounce time (default: 500ms) |
+| `--poll` | Force polling instead of native file watching |
+| `--no-clear` | Don't clear screen on changes |
+
+### How It Works
+
+1. **Initial Scan**: On startup, watch mode runs all configured checks on existing specs
+2. **File Monitoring**: Uses native file system events (with polling fallback)
+3. **Debouncing**: Multiple rapid changes are batched (default 500ms)
+4. **Automatic Validation**: On file change, runs configured checks
+5. **Real-time Feedback**: Results displayed immediately with colors and status
+
+### Watch Output
+
+```
+============================================================
+  SDD WATCH MODE
+============================================================
+
+  Watching: /path/to/project/specs
+  Checks: lint, deps, trace
+  Debounce: 500ms
+
+  Press Ctrl+C to stop
+
+------------------------------------------------------------
+
+[12:34:56] Changes detected:
+  • OVERVIEW.md
+  • users.md
+
+Results: (took 125ms)
+
+  ✅ Lint: score 85/100
+  ✅ Dependencies: OK
+  ✅ Traceability: 95.5% coverage
+
+------------------------------------------------------------
+  ✅ ALL CHECKS PASSED
+------------------------------------------------------------
+
+  Watching for changes...
+```
+
+### Auto-Open Reports
+
+When using `--open`, HTML reports are automatically opened in your browser when checks fail:
+
+```bash
+python3 sdd.py watch --open
+```
+
+Reports opened on failure:
+- Dependency graph: `.sdd/reports/dependency-graph.html`
+- Traceability report: `.sdd/reports/trace-all.html`
+
+### Performance Tips
+
+1. **Use specific checks**: Run `--lint-only` for faster feedback during spec writing
+2. **Adjust debounce**: Increase `--debounce 1000` for slower systems
+3. **Use polling**: If native watching causes issues, use `--poll`
+4. **Keep terminal visible**: Watch mode is most useful in a split terminal
+
+### Use Cases
+
+1. **Spec Development**: Run `watch --lint-only` while writing specs
+2. **Implementation**: Run `watch --trace-only` while implementing features
+3. **Full Validation**: Run `watch` before commits to catch all issues
+4. **Code Review**: Run `watch --open` to auto-open reports for review
 
 ---
 

@@ -156,6 +156,20 @@ your-project/
 | `ci-setup --platform gitlab` | GitLab CI only |
 | `ci-setup --pre-commit` | Include pre-commit hooks |
 
+### Watch Mode
+
+| Command | Description |
+|---------|-------------|
+| `watch` | Watch specs for changes and auto-validate |
+| `watch --lint-only` | Only run lint checks |
+| `watch --deps-only` | Only run dependency checks |
+| `watch --trace-only` | Only run traceability checks |
+| `watch --no-lint` | Disable lint checks |
+| `watch --open` | Auto-open HTML reports on failures |
+| `watch --debounce 1000` | Set debounce time (ms) |
+| `watch --poll` | Force polling instead of native watching |
+| `watch --no-clear` | Don't clear screen on changes |
+
 ### Global Flags
 
 | Flag | Description |
@@ -479,6 +493,66 @@ variables:
   SDD_COVERAGE_THRESHOLD: "90"
 ```
 
+## Watch Mode
+
+Real-time monitoring of spec files with automatic validation on changes:
+
+```bash
+# Start watch mode (all checks)
+python3 sdd.py watch
+
+# Watch with specific checks only
+python3 sdd.py watch --lint-only
+python3 sdd.py watch --deps-only
+python3 sdd.py watch --trace-only
+
+# Disable specific checks
+python3 sdd.py watch --no-lint --no-deps
+
+# Auto-open HTML reports on failures
+python3 sdd.py watch --open
+
+# Custom debounce interval
+python3 sdd.py watch --debounce 1000
+
+# Force polling (instead of native file watching)
+python3 sdd.py watch --poll
+
+# Don't clear screen on changes
+python3 sdd.py watch --no-clear
+```
+
+Watch mode output:
+```
+============================================================
+  SDD WATCH MODE
+============================================================
+
+  Watching: /path/to/specs
+  Checks: lint, deps, trace
+  Debounce: 500ms
+
+  Press Ctrl+C to stop
+
+------------------------------------------------------------
+
+[12:34:56] Changes detected:
+  • OVERVIEW.md
+  • users.md
+
+Results: (took 125ms)
+
+  ✅ Lint: score 85/100
+  ✅ Dependencies: OK
+  ✅ Traceability: 95.5% coverage
+
+------------------------------------------------------------
+  ✅ ALL CHECKS PASSED
+------------------------------------------------------------
+
+  Watching for changes...
+```
+
 ## Spec Format
 
 Every spec follows this structure:
@@ -598,6 +672,7 @@ MIT License
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 1.4.0 | 2026-01-09 | Added Watch Mode with real-time spec monitoring, file watching with polling fallback, debouncing |
 | 1.3.0 | 2026-01-09 | Added CI/CD Integration Kit (ci-check, ci-setup), GitHub/GitLab templates, pre-commit hooks |
 | 1.2.0 | 2026-01-09 | Added requirement traceability matrix (trace, trace-all, orphans), multi-format output |
 | 1.1.0 | 2025-01-09 | Added spec linting (15 rules), dependency graph, impact analysis, wave execution |

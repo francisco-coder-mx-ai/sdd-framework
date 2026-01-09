@@ -316,6 +316,444 @@ class CICheckResult:
 
 
 # =============================================================================
+# WATCH MODE
+# =============================================================================
+
+@dataclass
+class FileChange:
+    """Represents a file change event."""
+    path: str
+    event_type: str  # created, modified, deleted
+    timestamp: float
+
+    def __str__(self) -> str:
+        return f"{self.event_type}: {self.path}"
+
+
+@dataclass
+class WatchConfig:
+    """Configuration for watch mode."""
+    paths: List[str] = field(default_factory=list)
+    patterns: List[str] = field(default_factory=lambda: ["*.md"])
+    debounce_ms: int = 500
+    clear_screen: bool = True
+    run_lint: bool = True
+    run_deps: bool = True
+    run_trace: bool = True
+    auto_open: bool = False
+    poll_interval: float = 1.0  # seconds
+    use_polling: bool = False  # Force polling vs native events
+
+
+@dataclass
+class WatchResult:
+    """Result of a watch cycle."""
+    timestamp: str
+    changed_files: List[str]
+    lint_passed: bool = True
+    deps_passed: bool = True
+    trace_passed: bool = True
+    lint_score: int = 0
+    coverage_percent: float = 0.0
+    errors: List[str] = field(default_factory=list)
+    warnings: List[str] = field(default_factory=list)
+    duration_ms: int = 0
+
+    @property
+    def all_passed(self) -> bool:
+        return self.lint_passed and self.deps_passed and self.trace_passed
+
+
+class FileWatcher:
+    """
+    Cross-platform file system watcher with polling fallback.
+
+    Uses native file system events when available (watchdog library),
+    falls back to polling when not available or explicitly requested.
+    """
+
+    def __init__(self, config: WatchConfig):
+        self.config = config
+        self._last_mtimes: Dict[str, float] = {}
+        self._running = False
+        self._use_native = False
+
+        # Try to use watchdog if available
+        if not config.use_polling:
+            try:
+                from watchdog.observers import Observer
+                from watchdog.events import FileSystemEventHandler
+                self._use_native = True
+            except ImportError:
+                pass
+
+    def _get_watched_files(self) -> Dict[str, float]:
+        """Get all files matching patterns with their modification times."""
+        files = {}
+        for watch_path in self.config.paths:
+            path = Path(watch_path)
+            if path.is_file():
+                if any(path.match(p) for p in self.config.patterns):
+                    try:
+                        files[str(path)] = path.stat().st_mtime
+                    except OSError:
+                        pass
+            elif path.is_dir():
+                for pattern in self.config.patterns:
+                    for file_path in path.rglob(pattern):
+                        if "_templates" not in str(file_path):
+                            try:
+                                files[str(file_path)] = file_path.stat().st_mtime
+                            except OSError:
+                                pass
+        return files
+
+    def _poll_for_changes(self) -> List[FileChange]:
+        """Poll for file changes (fallback method)."""
+        changes = []
+        current_files = self._get_watched_files()
+
+        # Check for modified and new files
+        for path, mtime in current_files.items():
+            if path not in self._last_mtimes:
+                changes.append(FileChange(path, "created", mtime))
+            elif mtime > self._last_mtimes[path]:
+                changes.append(FileChange(path, "modified", mtime))
+
+        # Check for deleted files
+        for path in self._last_mtimes:
+            if path not in current_files:
+                changes.append(FileChange(path, "deleted", time.time()))
+
+        self._last_mtimes = current_files
+        return changes
+
+    def start(self, callback):
+        """Start watching for changes."""
+        self._running = True
+        self._last_mtimes = self._get_watched_files()
+
+        if self._use_native:
+            self._start_native(callback)
+        else:
+            self._start_polling(callback)
+
+    def _start_polling(self, callback):
+        """Start polling-based file watching."""
+        while self._running:
+            time.sleep(self.config.poll_interval)
+            changes = self._poll_for_changes()
+            if changes:
+                callback(changes)
+
+    def _start_native(self, callback):
+        """Start native file system event watching."""
+        try:
+            from watchdog.observers import Observer
+            from watchdog.events import FileSystemEventHandler, FileSystemEvent
+
+            watcher = self
+
+            class Handler(FileSystemEventHandler):
+                def __init__(self):
+                    self._pending_changes: List[FileChange] = []
+                    self._last_callback_time = 0
+                    self._debounce_timer = None
+
+                def _should_handle(self, path: str) -> bool:
+                    """Check if file matches watch patterns."""
+                    p = Path(path)
+                    if "_templates" in str(p):
+                        return False
+                    return any(p.match(pattern) for pattern in watcher.config.patterns)
+
+                def _trigger_callback(self):
+                    """Trigger callback with debouncing."""
+                    if self._pending_changes:
+                        changes = self._pending_changes.copy()
+                        self._pending_changes.clear()
+                        callback(changes)
+
+                def on_any_event(self, event: FileSystemEvent):
+                    if event.is_directory:
+                        return
+                    if not self._should_handle(event.src_path):
+                        return
+
+                    event_type = {
+                        "created": "created",
+                        "modified": "modified",
+                        "deleted": "deleted",
+                        "moved": "modified"
+                    }.get(event.event_type, "modified")
+
+                    self._pending_changes.append(
+                        FileChange(event.src_path, event_type, time.time())
+                    )
+
+                    # Debounce: wait for more changes before triggering
+                    current_time = time.time()
+                    if current_time - self._last_callback_time > (watcher.config.debounce_ms / 1000):
+                        self._last_callback_time = current_time
+                        # Use a simple delay for debouncing
+                        time.sleep(watcher.config.debounce_ms / 1000)
+                        self._trigger_callback()
+
+            handler = Handler()
+            observer = Observer()
+
+            for watch_path in self.config.paths:
+                path = Path(watch_path)
+                if path.is_dir():
+                    observer.schedule(handler, str(path), recursive=True)
+                elif path.is_file():
+                    observer.schedule(handler, str(path.parent), recursive=False)
+
+            observer.start()
+            try:
+                while self._running:
+                    time.sleep(0.1)
+            finally:
+                observer.stop()
+                observer.join()
+        except Exception as e:
+            # Fall back to polling if native watching fails
+            print(f"Native watching failed ({e}), falling back to polling...")
+            self._start_polling(callback)
+
+    def stop(self):
+        """Stop watching."""
+        self._running = False
+
+
+class WatchMode:
+    """
+    Watch mode for SDD Framework.
+
+    Monitors spec files for changes and automatically runs
+    validation checks (lint, deps, trace) on changes.
+    """
+
+    def __init__(self, specs_dir: Path, project_root: Path, config: WatchConfig):
+        self.specs_dir = specs_dir
+        self.project_root = project_root
+        self.config = config
+        self.watcher = FileWatcher(config)
+        self._debounce_timer: Optional[float] = None
+        self._pending_changes: List[FileChange] = []
+        self._last_result: Optional[WatchResult] = None
+
+    def _clear_screen(self):
+        """Clear terminal screen."""
+        if self.config.clear_screen:
+            os.system('cls' if os.name == 'nt' else 'clear')
+
+    def _print_header(self):
+        """Print watch mode header."""
+        print("\033[1;36m" + "=" * 60 + "\033[0m")
+        print("\033[1;36m" + "  SDD WATCH MODE" + "\033[0m")
+        print("\033[1;36m" + "=" * 60 + "\033[0m")
+        print(f"\n  Watching: {self.specs_dir}")
+        checks = []
+        if self.config.run_lint:
+            checks.append("lint")
+        if self.config.run_deps:
+            checks.append("deps")
+        if self.config.run_trace:
+            checks.append("trace")
+        print(f"  Checks: {', '.join(checks)}")
+        print(f"  Debounce: {self.config.debounce_ms}ms")
+        print("\n  Press Ctrl+C to stop\n")
+        print("-" * 60)
+
+    def _format_time(self) -> str:
+        """Format current time for display."""
+        return datetime.now().strftime("%H:%M:%S")
+
+    def _run_checks(self, changed_files: List[str]) -> WatchResult:
+        """Run configured checks and return results."""
+        start_time = time.time()
+        result = WatchResult(
+            timestamp=self._format_time(),
+            changed_files=changed_files
+        )
+
+        # Run lint check
+        if self.config.run_lint:
+            try:
+                linter = SpecLinter(self.specs_dir)
+                lint_results = linter.lint_all()
+                if lint_results:
+                    failed = sum(1 for r in lint_results.values() if not r.valid)
+                    result.lint_passed = failed == 0
+                    result.lint_score = sum(r.score for r in lint_results.values()) // len(lint_results)
+
+                    for path, lr in lint_results.items():
+                        if not lr.valid:
+                            for err in lr.errors[:3]:
+                                result.errors.append(f"[{Path(path).name}] {err.code}: {err.message}")
+                        for warn in lr.warnings[:2]:
+                            result.warnings.append(f"[{Path(path).name}] {warn.code}: {warn.message}")
+            except Exception as e:
+                result.lint_passed = False
+                result.errors.append(f"Lint error: {str(e)}")
+
+        # Run dependency check
+        if self.config.run_deps:
+            try:
+                graph = DependencyGraph(self.specs_dir)
+                cycles = graph.find_cycles()
+                result.deps_passed = len(cycles) == 0
+                if cycles:
+                    for cycle in cycles[:3]:
+                        result.errors.append(f"Circular dep: {' -> '.join(cycle)}")
+            except Exception as e:
+                result.deps_passed = False
+                result.errors.append(f"Deps error: {str(e)}")
+
+        # Run traceability check
+        if self.config.run_trace:
+            try:
+                tracer = RequirementTracer(self.project_root)
+                matrices = tracer.build_matrix_all()
+                if matrices:
+                    total_reqs = sum(m.total_requirements for m in matrices.values())
+                    total_traced = sum(m.complete_count for m in matrices.values())
+                    result.coverage_percent = round(total_traced / total_reqs * 100, 1) if total_reqs else 100
+                    result.trace_passed = result.coverage_percent >= 80
+
+                    if not result.trace_passed:
+                        result.warnings.append(f"Coverage {result.coverage_percent}% below 80%")
+            except Exception as e:
+                result.trace_passed = False
+                result.errors.append(f"Trace error: {str(e)}")
+
+        result.duration_ms = int((time.time() - start_time) * 1000)
+        return result
+
+    def _print_result(self, result: WatchResult):
+        """Print watch result to terminal."""
+        self._clear_screen()
+        self._print_header()
+
+        # Changed files
+        print(f"\n\033[1m[{result.timestamp}] Changes detected:\033[0m")
+        for f in result.changed_files[:5]:
+            print(f"  • {Path(f).name}")
+        if len(result.changed_files) > 5:
+            print(f"  ... and {len(result.changed_files) - 5} more")
+
+        # Results
+        print(f"\n\033[1mResults:\033[0m (took {result.duration_ms}ms)\n")
+
+        if self.config.run_lint:
+            icon = "✅" if result.lint_passed else "❌"
+            color = "\033[32m" if result.lint_passed else "\033[31m"
+            print(f"  {color}{icon} Lint: score {result.lint_score}/100\033[0m")
+
+        if self.config.run_deps:
+            icon = "✅" if result.deps_passed else "❌"
+            color = "\033[32m" if result.deps_passed else "\033[31m"
+            print(f"  {color}{icon} Dependencies: {'OK' if result.deps_passed else 'Circular deps found'}\033[0m")
+
+        if self.config.run_trace:
+            icon = "✅" if result.trace_passed else "❌"
+            color = "\033[32m" if result.trace_passed else "\033[31m"
+            print(f"  {color}{icon} Traceability: {result.coverage_percent}% coverage\033[0m")
+
+        # Errors
+        if result.errors:
+            print(f"\n\033[31m\033[1mErrors ({len(result.errors)}):\033[0m")
+            for err in result.errors[:5]:
+                print(f"  ✗ {err}")
+            if len(result.errors) > 5:
+                print(f"  ... and {len(result.errors) - 5} more")
+
+        # Warnings
+        if result.warnings:
+            print(f"\n\033[33m\033[1mWarnings ({len(result.warnings)}):\033[0m")
+            for warn in result.warnings[:3]:
+                print(f"  ⚠ {warn}")
+            if len(result.warnings) > 3:
+                print(f"  ... and {len(result.warnings) - 3} more")
+
+        # Summary
+        print("\n" + "-" * 60)
+        if result.all_passed:
+            print("\033[32m\033[1m  ✅ ALL CHECKS PASSED\033[0m")
+        else:
+            print("\033[31m\033[1m  ❌ SOME CHECKS FAILED\033[0m")
+        print("-" * 60)
+        print("\n  Watching for changes...")
+
+    def _on_changes(self, changes: List[FileChange]):
+        """Handle file changes with debouncing."""
+        # Collect changes
+        self._pending_changes.extend(changes)
+
+        # Simple debounce: wait and then process
+        current_time = time.time()
+        if self._debounce_timer is None or current_time - self._debounce_timer > (self.config.debounce_ms / 1000):
+            self._debounce_timer = current_time
+            time.sleep(self.config.debounce_ms / 1000)
+
+            if self._pending_changes:
+                changed_files = list(set(c.path for c in self._pending_changes))
+                self._pending_changes.clear()
+
+                result = self._run_checks(changed_files)
+                self._print_result(result)
+                self._last_result = result
+
+                # Auto-open HTML reports if configured and check failed
+                if self.config.auto_open and not result.all_passed:
+                    self._open_reports()
+
+    def _open_reports(self):
+        """Open HTML reports in browser."""
+        import webbrowser
+        reports_dir = self.project_root / ".sdd" / "reports"
+
+        if self.config.run_deps:
+            deps_report = reports_dir / "dependency-graph.html"
+            if deps_report.exists():
+                webbrowser.open(f"file://{deps_report}")
+
+        if self.config.run_trace:
+            trace_report = reports_dir / "trace-all.html"
+            if trace_report.exists():
+                webbrowser.open(f"file://{trace_report}")
+
+    def start(self):
+        """Start watch mode."""
+        self._clear_screen()
+        self._print_header()
+
+        # Run initial check
+        print("\n  Running initial checks...")
+        all_files = []
+        for pattern in self.config.patterns:
+            all_files.extend(str(f) for f in self.specs_dir.rglob(pattern) if "_templates" not in str(f))
+
+        if all_files:
+            result = self._run_checks(all_files)
+            self._print_result(result)
+            self._last_result = result
+
+        print("\n  Watching for changes...")
+
+        # Start file watcher
+        try:
+            self.watcher.start(self._on_changes)
+        except KeyboardInterrupt:
+            print("\n\n  Watch mode stopped.")
+
+    def stop(self):
+        """Stop watch mode."""
+        self.watcher.stop()
+
+
+# =============================================================================
 # EXECUTION LOGGING & METRICS
 # =============================================================================
 
@@ -4532,6 +4970,29 @@ def main():
     ci_setup_parser.add_argument("--force", action="store_true",
                                   help="Overwrite existing files")
 
+    # watch command - real-time spec monitoring
+    watch_parser = subparsers.add_parser("watch", help="Watch specs for changes and auto-validate")
+    watch_parser.add_argument("--no-lint", action="store_true",
+                              help="Disable lint checks")
+    watch_parser.add_argument("--no-deps", action="store_true",
+                              help="Disable dependency checks")
+    watch_parser.add_argument("--no-trace", action="store_true",
+                              help="Disable traceability checks")
+    watch_parser.add_argument("--lint-only", action="store_true",
+                              help="Only run lint checks")
+    watch_parser.add_argument("--deps-only", action="store_true",
+                              help="Only run dependency checks")
+    watch_parser.add_argument("--trace-only", action="store_true",
+                              help="Only run traceability checks")
+    watch_parser.add_argument("--open", action="store_true",
+                              help="Auto-open HTML reports on failures")
+    watch_parser.add_argument("--debounce", type=int, default=500,
+                              help="Debounce time in milliseconds (default: 500)")
+    watch_parser.add_argument("--poll", action="store_true",
+                              help="Force polling instead of native file watching")
+    watch_parser.add_argument("--no-clear", action="store_true",
+                              help="Don't clear screen on changes")
+
     args = parser.parse_args()
 
     if not args.command:
@@ -5990,6 +6451,64 @@ repos:
             else:
                 print("\n⚠️  No files created. Use --force to overwrite existing files.")
 
+        except Exception as e:
+            print(f"Error: {e}")
+            import traceback
+            traceback.print_exc()
+            sys.exit(1)
+
+    elif args.command == "watch":
+        try:
+            # Determine which checks to run
+            run_lint = True
+            run_deps = True
+            run_trace = True
+
+            # Handle --*-only flags (mutually exclusive)
+            if args.lint_only:
+                run_deps = False
+                run_trace = False
+            elif args.deps_only:
+                run_lint = False
+                run_trace = False
+            elif args.trace_only:
+                run_lint = False
+                run_deps = False
+            else:
+                # Handle --no-* flags
+                if args.no_lint:
+                    run_lint = False
+                if args.no_deps:
+                    run_deps = False
+                if args.no_trace:
+                    run_trace = False
+
+            # Validate at least one check is enabled
+            if not any([run_lint, run_deps, run_trace]):
+                print("Error: At least one check must be enabled")
+                print("Use --lint-only, --deps-only, or --trace-only to run specific checks")
+                sys.exit(1)
+
+            # Create watch configuration
+            config = WatchConfig(
+                paths=[str(sdd.specs_dir)],
+                patterns=["*.md"],
+                debounce_ms=args.debounce,
+                clear_screen=not args.no_clear,
+                run_lint=run_lint,
+                run_deps=run_deps,
+                run_trace=run_trace,
+                auto_open=args.open,
+                use_polling=args.poll
+            )
+
+            # Start watch mode
+            watch = WatchMode(sdd.specs_dir, sdd.project_root, config)
+            watch.start()
+
+        except KeyboardInterrupt:
+            print("\n\nWatch mode stopped.")
+            sys.exit(0)
         except Exception as e:
             print(f"Error: {e}")
             import traceback
