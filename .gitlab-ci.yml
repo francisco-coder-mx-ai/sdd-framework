@@ -68,15 +68,17 @@ test-core:python3.12:
   stage: test
   script:
     - pip install mcp pydantic pytest
-    - python -c "import mcp; print('MCP imported successfully')"
-    - python -c "import sys; sys.path.insert(0, 'templates/scripts'); import sdd; print('SDD imported successfully')"
-    - export PYTHONPATH="templates/scripts:mcp-server"
+    - echo "Testing imports..."
+    - python -c "import mcp; print('MCP OK')"
+    - python -c "import sys; sys.path.insert(0, 'templates/scripts'); sys.path.insert(0, 'mcp-server'); import sdd; import sdd_mcp_server; print('All imports OK')"
+    - echo "Running tests..."
     - python mcp-server/tests/test_sdd_mcp_server.py
     - python mcp-server/tests/test_adversarial.py
     - python mcp-server/tests/test_critical_gaps.py
     - python mcp-server/tests/test_url_shortener_e2e.py
   variables:
     CI: "true"
+    PYTHONPATH: "templates/scripts:mcp-server"
 
 test-mcp:python3.10:
   extends: .test-mcp-template
