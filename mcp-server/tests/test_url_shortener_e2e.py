@@ -29,8 +29,10 @@ from pathlib import Path
 from datetime import datetime
 from typing import Dict, List, Any
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
-sys.path.insert(0, str(Path(__file__).parent.parent.parent / "templates" / "scripts"))
+# Add parent directory to path (use resolve() for absolute paths in CI)
+_THIS_FILE = Path(__file__).resolve()
+sys.path.insert(0, str(_THIS_FILE.parent.parent))
+sys.path.insert(0, str(_THIS_FILE.parent.parent.parent / "templates" / "scripts"))
 
 from sdd_mcp_server import (
     sdd_init,
