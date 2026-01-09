@@ -34,7 +34,8 @@ from dataclasses import dataclass, asdict
 from contextlib import contextmanager
 
 # Add the templates/scripts directory to path for importing sdd module
-SCRIPT_DIR = Path(__file__).parent
+# Use resolve() to get absolute paths (required for CI environments)
+SCRIPT_DIR = Path(__file__).resolve().parent
 FRAMEWORK_DIR = SCRIPT_DIR.parent
 sys.path.insert(0, str(FRAMEWORK_DIR / "templates" / "scripts"))
 
