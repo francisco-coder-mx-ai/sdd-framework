@@ -1,0 +1,52 @@
+{
+  "$schema": "./sdd.schema.json",
+  "version": "1.0.0",
+  "project": {
+    "name": "{{PROJECT_NAME}}",
+    "type": "typescript",
+    "description": "{{PROJECT_DESCRIPTION}}"
+  },
+  "paths": {
+    "specs": "./specs",
+    "src": "./src",
+    "tests": "./tests",
+    "generated": "./generated"
+  },
+  "specs": {
+    "models": "./specs/models",
+    "api": "./specs/api",
+    "features": "./specs/features",
+    "templates": "./specs/_templates"
+  },
+  "validation": {
+    "requireSpecForCode": true,
+    "requireTestsBeforeImpl": true,
+    "coverageThreshold": 80,
+    "strictMode": true
+  },
+  "generation": {
+    "testFramework": "jest",
+    "language": "typescript",
+    "style": {
+      "indent": 2,
+      "quotes": "single",
+      "semicolons": true
+    }
+  },
+  "traceability": {
+    "enabled": true,
+    "format": "jsdoc",
+    "requireLinks": true
+  },
+  "hooks": {
+    "preGenerate": [],
+    "postGenerate": ["npm run lint:fix"],
+    "preValidate": ["npm run build"],
+    "postValidate": []
+  },
+  "ci": {
+    "failOnSpecMismatch": true,
+    "failOnCoverageDrop": true,
+    "requireApprovedSpecs": false
+  }
+}

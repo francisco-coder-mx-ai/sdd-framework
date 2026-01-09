@@ -1,0 +1,25 @@
+{
+  "$schema": "https://claude.ai/schemas/hooks.json",
+  "description": "SDD Framework Hooks - Enforces Spec-Driven Development workflow",
+  "hooks": {
+    "pre-edit": {
+      "description": "Check for spec before allowing code edits",
+      "command": "python3 sdd.py validate-spec-for-file",
+      "args": ["${file}"],
+      "failBehavior": "warn",
+      "message": "No spec found for this file. Consider creating a spec first."
+    },
+    "post-edit": {
+      "description": "Run tests after code changes",
+      "command": "npm test -- --findRelatedTests",
+      "args": ["${file}"],
+      "failBehavior": "warn"
+    },
+    "pre-commit": {
+      "description": "Full SDD validation before commit",
+      "command": "python3 sdd.py full-check",
+      "failBehavior": "block",
+      "message": "SDD validation failed. Please fix issues before committing."
+    }
+  }
+}

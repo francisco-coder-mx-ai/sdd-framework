@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SDD Framework - User Manual</title>
+    <style>
+        :root {
+            --primary: #6366f1;
+            --primary-dark: #4f46e5;
+            --secondary: #10b981;
+            --warning: #f59e0b;
+            --danger: #ef4444;
+            --bg: #0f172a;
+            --bg-card: #1e293b;
+            --bg-code: #0d1117;
+            --text: #e2e8f0;
+            --text-muted: #94a3b8;
+            --border: #334155;
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.6; }
+        .container { max-width: 900px; margin: 0 auto; padding: 2rem; }
+
+        header { text-align: center; padding: 3rem 2rem; border-bottom: 1px solid var(--border); }
+        header h1 { font-size: 2.5rem; background: linear-gradient(135deg, var(--primary), var(--secondary)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; }
+        header p { color: var(--text-muted); margin-top: 0.5rem; }
+
+        section { padding: 2.5rem 0; border-bottom: 1px solid var(--border); }
+        section:last-child { border-bottom: none; }
+        h2 { font-size: 1.5rem; color: var(--primary); margin-bottom: 1rem; }
+        h3 { font-size: 1.1rem; color: var(--secondary); margin: 1.5rem 0 0.75rem; }
+        p { color: var(--text-muted); margin-bottom: 0.75rem; }
+
+        pre { background: var(--bg-code); border: 1px solid var(--border); border-radius: 6px; padding: 1rem; overflow-x: auto; font-family: 'SF Mono', monospace; font-size: 0.8rem; margin: 0.75rem 0; }
+        code { font-family: 'SF Mono', monospace; background: var(--bg-code); padding: 0.1rem 0.3rem; border-radius: 3px; font-size: 0.85rem; }
+
+        .g { color: #4ade80; } .b { color: #60a5fa; } .y { color: #fbbf24; } .p { color: #a78bfa; } .m { color: #6b7280; } .r { color: #ef4444; }
+
+        table { width: 100%; border-collapse: collapse; margin: 0.75rem 0; font-size: 0.9rem; }
+        th, td { padding: 0.5rem 0.75rem; text-align: left; border-bottom: 1px solid var(--border); }
+        th { background: var(--bg-card); color: var(--primary); }
+        td code { color: var(--secondary); }
+
+        .card { background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px; padding: 1.25rem; margin: 1rem 0; }
+        .alert { background: rgba(99, 102, 241, 0.1); border-left: 3px solid var(--primary); padding: 0.75rem 1rem; margin: 1rem 0; }
+        .alert-warn { border-left-color: var(--warning); background: rgba(245, 158, 11, 0.1); }
+
+        /* Contract Box */
+        .contract { display: flex; gap: 0.5rem; flex-wrap: wrap; justify-content: center; margin: 1rem 0; }
+        .contract-rule { background: var(--bg-card); border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem 1rem; font-weight: 600; }
+        .contract-rule .no { color: var(--danger); }
+        .contract-rule .yes { color: var(--secondary); }
+
+        /* Flow Diagram */
+        .flow { display: flex; align-items: center; justify-content: center; gap: 0.5rem; flex-wrap: wrap; margin: 1.5rem 0; }
+        .flow-step { background: linear-gradient(135deg, var(--primary), var(--primary-dark)); color: white; padding: 0.75rem 1.25rem; border-radius: 8px; font-weight: 500; text-align: center; min-width: 100px; }
+        .flow-arrow { color: var(--primary); font-size: 1.5rem; }
+
+        /* Wave Diagram */
+        .wave-diagram { background: var(--bg-code); border: 1px solid var(--border); border-radius: 8px; padding: 1.5rem; margin: 1rem 0; }
+        .wave { margin-bottom: 1.5rem; }
+        .wave:last-child { margin-bottom: 0; }
+        .wave-label { color: var(--primary); font-weight: 600; font-size: 0.85rem; margin-bottom: 0.5rem; }
+        .wave-tasks { display: flex; gap: 0.75rem; flex-wrap: wrap; }
+        .wave-task { background: var(--bg-card); border: 2px solid var(--secondary); border-radius: 6px; padding: 0.5rem 1rem; font-size: 0.85rem; }
+        .wave-task.config { border-color: var(--warning); }
+        .wave-task.api { border-color: var(--primary); }
+        .wave-task.test { border-color: #a78bfa; }
+        .wave-connector { display: flex; justify-content: center; padding: 0.5rem 0; }
+        .wave-connector::before { content: ''; width: 2px; height: 20px; background: var(--border); }
+        .wave-connector::after { content: '▼'; color: var(--text-muted); position: relative; top: 12px; margin-left: -6px; font-size: 0.75rem; }
+
+        /* Dependency Flow */
+        .dep-flow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; margin: 1rem 0; }
+        .dep-item { text-align: center; }
+        .dep-box { background: var(--bg-card); border: 2px solid var(--border); border-radius: 8px; padding: 1rem 0.5rem; margin-bottom: 0.5rem; }
+        .dep-box.active { border-color: var(--secondary); }
+        .dep-box h4 { font-size: 0.9rem; color: var(--text); margin-bottom: 0.25rem; }
+        .dep-box p { font-size: 0.75rem; margin: 0; }
+        .dep-arrow { color: var(--text-muted); font-size: 0.8rem; }
+
+        /* Quick Ref */
+        .quick-ref { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; }
+        .quick-ref-item { background: var(--bg-card); border-radius: 6px; padding: 1rem; }
+        .quick-ref-item h4 { color: var(--secondary); font-size: 0.9rem; margin-bottom: 0.5rem; }
+        .quick-ref-item code { display: block; margin-top: 0.5rem; }
+
+        footer { text-align: center; padding: 1.5rem; color: var(--text-muted); font-size: 0.8rem; }
+
+        @media (max-width: 600px) {
+            .flow { flex-direction: column; }
+            .flow-arrow { transform: rotate(90deg); }
+            .dep-flow { grid-template-columns: repeat(2, 1fr); }
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>SDD Framework</h1>
+        <p>Spec-Driven Development with Claude Code</p>
+    </header>
+
+    <div class="container">
+        <!-- Core Concept -->
+        <section>
+            <h2>The SDD Contract</h2>
+            <p>Three rules that guarantee quality:</p>
+            <div class="contract">
+                <div class="contract-rule"><span class="no">NO</span> code without <span class="yes">SPEC</span></div>
+                <div class="contract-rule"><span class="no">NO</span> impl without <span class="yes">TESTS</span></div>
+                <div class="contract-rule"><span class="no">NO</span> merge without <span class="yes">VALIDATION</span></div>
+            </div>
+        </section>
+
+        <!-- Workflow -->
+        <section>
+            <h2>Workflow</h2>
+            <div class="flow">
+                <div class="flow-step">1. Spec</div>
+                <span class="flow-arrow">→</span>
+                <div class="flow-step">2. Tests</div>
+                <span class="flow-arrow">→</span>
+                <div class="flow-step">3. Implement</div>
+                <span class="flow-arrow">→</span>
+                <div class="flow-step">4. Validate</div>
+            </div>
+        </section>
+
+        <!-- Quick Start -->
+        <section>
+            <h2>Quick Start</h2>
+            <pre><span class="m"># Create project</span>
+<span class="b">./bootstrap.sh</span> my-project typescript
+
+<span class="m"># Create spec</span>
+<span class="b">npm run</span> sdd:new-spec model user
+
+<span class="m"># Auto-execute (decompose + parallel implement)</span>
+<span class="b">npm run</span> sdd:auto-execute specs/models/user.md
+
+<span class="m"># Validate</span>
+<span class="b">npm run</span> sdd:check-all</pre>
+        </section>
+
+        <!-- Commands -->
+        <section>
+            <h2>Commands</h2>
+            <h3>Core Commands</h3>
+            <table>
+                <tr><th>Command</th><th>Description</th></tr>
+                <tr><td><code>new-spec &lt;type&gt; &lt;name&gt;</code></td><td>Create spec (model, api, feature, tasks)</td></tr>
+                <tr><td><code>auto-execute &lt;spec&gt;</code></td><td>Full auto: decompose → parallel execute</td></tr>
+                <tr><td><code>decompose &lt;spec&gt;</code></td><td>Auto-generate task breakdown</td></tr>
+                <tr><td><code>orchestrate &lt;tasks&gt;</code></td><td>Execute task file in parallel waves</td></tr>
+                <tr><td><code>full-check</code></td><td>Full project validation</td></tr>
+            </table>
+
+            <h3>Observability Commands</h3>
+            <table>
+                <tr><th>Command</th><th>Description</th></tr>
+                <tr><td><code>status</code></td><td>Show project status (specs, tests, logs)</td></tr>
+                <tr><td><code>logs [--tail N]</code></td><td>View execution logs</td></tr>
+                <tr><td><code>report [--format html|md]</code></td><td>View/generate execution reports</td></tr>
+                <tr><td><code>resume [--list]</code></td><td>Resume paused execution or list resumable</td></tr>
+                <tr><td><code>init-config</code></td><td>Create sdd.config.json with defaults</td></tr>
+            </table>
+
+            <h3>Auto-Execute Flags</h3>
+            <table>
+                <tr><th>Flag</th><th>Description</th></tr>
+                <tr><td><code>--dry-run</code></td><td>Preview without generating</td></tr>
+                <tr><td><code>--force</code></td><td>Re-implement even if files exist</td></tr>
+            </table>
+            <pre><span class="m"># Check project status</span>
+<span class="b">python3 sdd.py status</span>
+
+<span class="m"># Preview auto-execute</span>
+<span class="b">python3 sdd.py auto-execute</span> specs/api/users.md <span class="y">--dry-run</span>
+
+<span class="m"># View latest execution log</span>
+<span class="b">python3 sdd.py logs</span> --tail 50</pre>
+        </section>
+
+        <!-- Spec Format -->
+        <section>
+            <h2>Spec Format</h2>
+            <pre><span class="p"># Feature Name Specification</span>
+
+<span class="b">## Requirements</span>
+| ID | Requirement | Priority |
+|----|-------------|----------|
+| <span class="y">REQ-001</span> | Must validate input | Must |
+| <span class="y">REQ-002</span> | Must return JSON | Must |
+
+<span class="b">## Schema</span>
+```typescript
+interface User { id: string; email: string; }
+```
+
+<span class="b">## Validation Rules</span>
+<span class="y">### VAL-001</span>: Email must be valid format
+
+<span class="b">## Acceptance Criteria</span>
+- [ ] REQ-001 implemented
+- [ ] REQ-002 implemented</pre>
+        </section>
+
+        <!-- Auto Decomposition -->
+        <section>
+            <h2>Automatic Task Decomposition</h2>
+            <p>AI analyzes your spec, finds related specs, and detects existing files.</p>
+
+            <div class="dep-flow">
+                <div class="dep-item">
+                    <div class="dep-box active">
+                        <h4>Models</h4>
+                        <p class="m">No deps</p>
+                    </div>
+                    <div class="dep-arrow">Wave 1</div>
+                </div>
+                <div class="dep-item">
+                    <div class="dep-box active">
+                        <h4>Config</h4>
+                        <p class="m">No deps</p>
+                    </div>
+                    <div class="dep-arrow">Wave 1</div>
+                </div>
+                <div class="dep-item">
+                    <div class="dep-box">
+                        <h4>Services</h4>
+                        <p class="m">→ Models</p>
+                    </div>
+                    <div class="dep-arrow">Wave 2</div>
+                </div>
+                <div class="dep-item">
+                    <div class="dep-box">
+                        <h4>APIs</h4>
+                        <p class="m">→ Services</p>
+                    </div>
+                    <div class="dep-arrow">Wave 3</div>
+                </div>
+            </div>
+
+            <h3>Smart Detection</h3>
+            <p>Auto-execute automatically finds:</p>
+            <ul style="margin-left: 1.5rem; color: var(--text-muted); margin-bottom: 1rem;">
+                <li><strong>Related specs</strong> — model specs for API specs</li>
+                <li><strong>Existing files</strong> — searches models/, services/, api/, routes/</li>
+                <li><strong>Name variations</strong> — camelCase, kebab-case, singular/plural</li>
+            </ul>
+
+            <pre><span class="m"># Preview first with --dry-run</span>
+<span class="b">$</span> python3 sdd.py auto-execute specs/api/urls.md <span class="y">--dry-run</span>
+
+<span class="g">Spec:</span> specs/api/urls.md
+<span class="g">Feature:</span> URLs API
+
+<span class="g">Related specs:</span>
+  - specs/models/short-url.md
+
+<span class="g">Existing files:</span>
+  - src/models/short-url.ts
+  - src/services/url-store.ts
+  - tests/unit/short-url.test.ts
+
+<span class="m">Dry run complete. Use without --dry-run to generate.</span></pre>
+        </section>
+
+        <!-- Parallel Execution -->
+        <section>
+            <h2>Parallel Execution</h2>
+            <p>Tasks with no dependencies run simultaneously in waves.</p>
+
+            <div class="wave-diagram">
+                <div class="wave">
+                    <div class="wave-label">WAVE 1 — Parallel (no dependencies)</div>
+                    <div class="wave-tasks">
+                        <div class="wave-task">TASK-001: Models</div>
+                        <div class="wave-task config">TASK-002: Config</div>
+                    </div>
+                </div>
+                <div class="wave-connector"></div>
+                <div class="wave">
+                    <div class="wave-label">WAVE 2 — After Wave 1</div>
+                    <div class="wave-tasks">
+                        <div class="wave-task">TASK-003: Services</div>
+                    </div>
+                </div>
+                <div class="wave-connector"></div>
+                <div class="wave">
+                    <div class="wave-label">WAVE 3 — Parallel (after Wave 2)</div>
+                    <div class="wave-tasks">
+                        <div class="wave-task api">TASK-004: API</div>
+                        <div class="wave-task test">TASK-005: Tests</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="alert-warn alert">
+                <strong>Rules:</strong> Never start wave N+1 until wave N completes. If a task fails, dependent tasks are blocked.
+            </div>
+        </section>
+
+        <!-- Project Structure -->
+        <section>
+            <h2>Project Structure</h2>
+            <pre><span class="b">project/</span>
+├── <span class="g">CLAUDE.md</span>         <span class="m"># AI instructions</span>
+├── <span class="b">specs/</span>
+│   ├── <span class="g">OVERVIEW.md</span>
+│   ├── <span class="b">models/</span>      <span class="m"># Data models</span>
+│   ├── <span class="b">api/</span>         <span class="m"># Endpoints</span>
+│   └── <span class="b">tasks/</span>       <span class="m"># Task breakdowns</span>
+├── <span class="b">tests/</span>
+│   ├── <span class="b">unit/</span>
+│   └── <span class="b">integration/</span>
+├── <span class="b">src/</span>
+└── <span class="g">sdd.py</span>           <span class="m"># Automation</span></pre>
+        </section>
+
+        <!-- Traceability -->
+        <section>
+            <h2>Traceability</h2>
+            <p>Link code to specs with JSDoc comments:</p>
+            <pre><span class="m">// In tests</span>
+<span class="m">/** @spec specs/models/user.md @requirement REQ-001 */</span>
+describe(<span class="g">'User validation'</span>, () => { ... });
+
+<span class="m">// In implementation</span>
+<span class="m">/** @implements specs/api/users.md */</span>
+<span class="p">export function</span> <span class="b">createUser</span>() { ... }</pre>
+        </section>
+
+        <!-- Quality Gates -->
+        <section>
+            <h2>Quality Gates</h2>
+            <div class="quick-ref">
+                <div class="quick-ref-item">
+                    <h4>Before Done</h4>
+                    <p class="m">✓ Spec validated<br>✓ All tests pass<br>✓ Coverage ≥80%<br>✓ No lint errors</p>
+                </div>
+                <div class="quick-ref-item">
+                    <h4>If Tests Fail</h4>
+                    <p class="m">✗ Don't modify tests<br>✓ Re-read spec<br>✓ Fix implementation</p>
+                </div>
+                <div class="quick-ref-item">
+                    <h4>If Spec Ambiguous</h4>
+                    <p class="m">✗ Don't guess<br>✓ Stop and ask<br>✓ Update spec</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- Configuration -->
+        <section>
+            <h2>Configuration</h2>
+            <p>Create <code>sdd.config.json</code> with <code>python3 sdd.py init-config</code></p>
+            <pre><span class="b">{</span>
+  <span class="g">"validation"</span>: {
+    <span class="y">"validateAfterWave"</span>: true,   <span class="m">// Run tests after each wave</span>
+    <span class="y">"failFast"</span>: true,            <span class="m">// Stop on first failure</span>
+    <span class="y">"coverageThreshold"</span>: 80
+  },
+  <span class="g">"execution"</span>: {
+    <span class="y">"maxParallelTasks"</span>: 5,       <span class="m">// Max concurrent agents</span>
+    <span class="y">"timeoutPerTask"</span>: 300
+  },
+  <span class="g">"logging"</span>: {
+    <span class="y">"persistLogs"</span>: true,         <span class="m">// Save to .sdd/logs/</span>
+    <span class="y">"generateReports"</span>: true      <span class="m">// HTML reports</span>
+  },
+  <span class="g">"git"</span>: {
+    <span class="y">"autoCommitAfterWave"</span>: false
+  }
+<span class="b">}</span></pre>
+        </section>
+
+        <!-- Example -->
+        <section>
+            <h2>Example: Analytics Feature</h2>
+            <table>
+                <tr><th>Wave</th><th>Tasks</th><th>Agents</th><th>Tests</th></tr>
+                <tr><td>Wave 1</td><td>Click Model, UA Parser, Ref Parser</td><td>3 parallel</td><td>+114</td></tr>
+                <tr><td>Wave 2</td><td>ClickTracker, Aggregator</td><td>2 parallel</td><td>+41</td></tr>
+                <tr><td>Wave 3</td><td>Main API, Sub-endpoints</td><td>2 parallel</td><td>+24</td></tr>
+            </table>
+            <p><strong>Result:</strong> 7 tasks, 3 waves, 179 tests, all passing.</p>
+        </section>
+    </div>
+
+    <footer>
+        SDD Framework v1.1 — Francisco Pérez Romero — Powered by Claude Code
+    </footer>
+</body>
+</html>
