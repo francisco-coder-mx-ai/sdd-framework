@@ -1,3 +1,131 @@
-test:
+# =============================================================================
+# SDD Framework - GitLab CI/CD Configuration
+# =============================================================================
+
+stages:
+  - lint
+  - test
+  - build
+  - publish
+
+variables:
+  PYTHON_DEFAULT: "3.11"
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+
+cache:
+  paths:
+    - .cache/pip/
+
+# =============================================================================
+# LINTING
+# =============================================================================
+
+lint:
+  stage: lint
+  image: python:$PYTHON_DEFAULT
   script:
-    - echo "Hello World"
+    - pip install ruff black mypy
+    - black --check --diff . || true
+    - ruff check . || true
+  allow_failure: true
+
+# =============================================================================
+# CORE TESTS (Python 3.8 - 3.12)
+# =============================================================================
+
+.test-core-template:
+  stage: test
+  script:
+    - pip install pytest
+    - cd templates/scripts
+    - python test_sdd.py
+    - python test_edge_cases.py
+  variables:
+    CI: "true"
+    SDD_NO_COLOR: "true"
+
+test-core:python3.8:
+  extends: .test-core-template
+  image: python:3.8
+
+test-core:python3.9:
+  extends: .test-core-template
+  image: python:3.9
+
+test-core:python3.10:
+  extends: .test-core-template
+  image: python:3.10
+
+test-core:python3.11:
+  extends: .test-core-template
+  image: python:3.11
+
+test-core:python3.12:
+  extends: .test-core-template
+  image: python:3.12
+
+# =============================================================================
+# MCP SERVER TESTS (Python 3.10+)
+# =============================================================================
+
+.test-mcp-template:
+  stage: test
+  script:
+    - pip install mcp pydantic pytest
+    - export PYTHONPATH="$PWD/templates/scripts:$PWD/mcp-server"
+    - cd mcp-server
+    - python tests/test_sdd_mcp_server.py
+    - python tests/test_adversarial.py
+    - python tests/test_critical_gaps.py
+    - python tests/test_url_shortener_e2e.py
+  variables:
+    CI: "true"
+
+test-mcp:python3.10:
+  extends: .test-mcp-template
+  image: python:3.10
+
+test-mcp:python3.11:
+  extends: .test-mcp-template
+  image: python:3.11
+
+test-mcp:python3.12:
+  extends: .test-mcp-template
+  image: python:3.12
+
+# =============================================================================
+# BUILD PACKAGE
+# =============================================================================
+
+build:
+  stage: build
+  image: python:$PYTHON_DEFAULT
+  script:
+    - pip install build twine
+    - python -m build
+    - twine check dist/*
+  artifacts:
+    paths:
+      - dist/
+    expire_in: 1 week
+
+# =============================================================================
+# PUBLISH TO PYPI (manual, on tags only)
+# =============================================================================
+
+publish:pypi:
+  stage: publish
+  image: python:$PYTHON_DEFAULT
+  script:
+    - pip install twine
+    - twine upload dist/* --non-interactive
+  variables:
+    TWINE_USERNAME: __token__
+    TWINE_PASSWORD: $PYPI_TOKEN
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+      when: manual
+  needs:
+    - build
+    - test-core:python3.11
+    - test-mcp:python3.11
