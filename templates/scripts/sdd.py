@@ -5389,10 +5389,15 @@ def main():
             results: List[CICheckResult] = []
             all_passed = True
 
-            ci_output.group_start("SDD CI/CD Checks")
+            # Only show groups in non-JSON/JUnit mode
+            show_groups = not (args.json or args.junit)
+
+            if show_groups:
+                ci_output.group_start("SDD CI/CD Checks")
 
             # 1. Lint all specs
-            ci_output.group_start("Spec Linting")
+            if show_groups:
+                ci_output.group_start("Spec Linting")
             try:
                 linter = SpecLinter(sdd.specs_dir)
                 lint_results = linter.lint_all()
@@ -5452,10 +5457,12 @@ def main():
                     details={}
                 ))
                 all_passed = False
-            ci_output.group_end("Spec Linting")
+            if show_groups:
+                ci_output.group_end("Spec Linting")
 
             # 2. Check dependencies for circular refs
-            ci_output.group_start("Dependency Analysis")
+            if show_groups:
+                ci_output.group_start("Dependency Analysis")
             try:
                 graph = DependencyGraph(sdd.specs_dir)
                 cycles = graph.find_cycles()
@@ -5489,10 +5496,12 @@ def main():
                     details={}
                 ))
                 all_passed = False
-            ci_output.group_end("Dependency Analysis")
+            if show_groups:
+                ci_output.group_end("Dependency Analysis")
 
             # 3. Trace requirements
-            ci_output.group_start("Requirement Traceability")
+            if show_groups:
+                ci_output.group_start("Requirement Traceability")
             try:
                 tracer = RequirementTracer(sdd.project_root)
                 matrices = tracer.build_matrix_all()
@@ -5551,11 +5560,13 @@ def main():
                     details={}
                 ))
                 all_passed = False
-            ci_output.group_end("Requirement Traceability")
+            if show_groups:
+                ci_output.group_end("Requirement Traceability")
 
             # 4. Check for orphan code
             if not args.allow_orphans:
-                ci_output.group_start("Orphan Code Detection")
+                if show_groups:
+                    ci_output.group_start("Orphan Code Detection")
                 try:
                     tracer = RequirementTracer(sdd.project_root)
                     orphans = tracer.find_orphan_code()
@@ -5601,9 +5612,11 @@ def main():
                         details={}
                     ))
                     all_passed = False
-                ci_output.group_end("Orphan Code Detection")
+                if show_groups:
+                    ci_output.group_end("Orphan Code Detection")
 
-            ci_output.group_end("SDD CI/CD Checks")
+            if show_groups:
+                ci_output.group_end("SDD CI/CD Checks")
 
             # Output results
             if args.json:
