@@ -41,15 +41,18 @@ lint:
 
 .test-core-template:
   stage: test
-  script:
+  before_script:
     - pip install pytest pytest-cov
-    - echo "Running core tests from $CI_PROJECT_DIR"
-    - python $CI_PROJECT_DIR/templates/scripts/test_sdd.py
-    - python $CI_PROJECT_DIR/templates/scripts/test_edge_cases.py
+    - export PYTHONPATH="${CI_PROJECT_DIR}/templates/scripts:${PYTHONPATH:-}"
+    - echo "CI_PROJECT_DIR=${CI_PROJECT_DIR}"
+    - echo "PYTHONPATH=${PYTHONPATH}"
+    - ls -la ${CI_PROJECT_DIR}/templates/scripts/
+  script:
+    - cd ${CI_PROJECT_DIR}/templates/scripts && python test_sdd.py
+    - cd ${CI_PROJECT_DIR}/templates/scripts && python test_edge_cases.py
   variables:
     CI: "true"
     SDD_NO_COLOR: "true"
-    PYTHONPATH: "$CI_PROJECT_DIR/templates/scripts"
 
 test-core:python3.8:
   extends: .test-core-template
@@ -77,16 +80,19 @@ test-core:python3.12:
 
 .test-mcp-template:
   stage: test
-  script:
+  before_script:
     - pip install mcp pydantic pytest
-    - echo "Running MCP server tests from $CI_PROJECT_DIR"
-    - python $CI_PROJECT_DIR/mcp-server/tests/test_sdd_mcp_server.py
-    - python $CI_PROJECT_DIR/mcp-server/tests/test_adversarial.py
-    - python $CI_PROJECT_DIR/mcp-server/tests/test_critical_gaps.py
-    - python $CI_PROJECT_DIR/mcp-server/tests/test_url_shortener_e2e.py
+    - export PYTHONPATH="${CI_PROJECT_DIR}/templates/scripts:${CI_PROJECT_DIR}/mcp-server:${PYTHONPATH:-}"
+    - echo "CI_PROJECT_DIR=${CI_PROJECT_DIR}"
+    - echo "PYTHONPATH=${PYTHONPATH}"
+    - ls -la ${CI_PROJECT_DIR}/mcp-server/tests/
+  script:
+    - cd ${CI_PROJECT_DIR}/mcp-server && python tests/test_sdd_mcp_server.py
+    - cd ${CI_PROJECT_DIR}/mcp-server && python tests/test_adversarial.py
+    - cd ${CI_PROJECT_DIR}/mcp-server && python tests/test_critical_gaps.py
+    - cd ${CI_PROJECT_DIR}/mcp-server && python tests/test_url_shortener_e2e.py
   variables:
     CI: "true"
-    PYTHONPATH: "$CI_PROJECT_DIR/templates/scripts:$CI_PROJECT_DIR/mcp-server"
 
 test-mcp:python3.10:
   extends: .test-mcp-template
