@@ -4,30 +4,32 @@
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.8+-green.svg)](https://python.org)
-[![CI](https://github.com/akercito/sdd-framework/actions/workflows/ci.yml/badge.svg)](https://github.com/akercito/sdd-framework/actions)
-[![PyPI](https://img.shields.io/pypi/v/sdd-framework.svg)](https://pypi.org/project/sdd-framework/)
+[![GitLab CI](https://gitlab.com/akercito/sdd-framework/badges/main/pipeline.svg)](https://gitlab.com/akercito/sdd-framework/-/pipelines)
 
 ## Installation
 
-### Via pip (Recommended)
+### Via pip from GitLab (Recommended)
 
 ```bash
-# Install core framework
-pip install sdd-framework
+# Install latest version
+pip install git+https://gitlab.com/akercito/sdd-framework.git
+
+# Install specific version
+pip install git+https://gitlab.com/akercito/sdd-framework.git@v1.7.0
 
 # Install with MCP server support (Python 3.10+)
-pip install sdd-framework[mcp]
-
-# Install with development tools
-pip install sdd-framework[dev]
+pip install "sdd-framework[mcp] @ git+https://gitlab.com/akercito/sdd-framework.git"
 ```
 
 ### From Source
 
 ```bash
-git clone https://github.com/akercito/sdd-framework.git
+git clone https://gitlab.com/akercito/sdd-framework.git
 cd sdd-framework
 pip install -e .
+
+# With MCP support
+pip install -e ".[mcp]"
 ```
 
 ## What is Spec-Driven Development?
@@ -766,7 +768,7 @@ MIT License
 
 | Version | Date | Changes |
 |---------|------|---------|
-| 1.7.0 | 2026-01-09 | PyPI package (`pip install sdd-framework`), CI/CD pipelines (GitHub Actions, GitLab CI), thread-safe MCP server |
+| 1.7.0 | 2026-01-09 | Installable package (`pip install git+https://gitlab.com/...`), GitLab CI/CD pipeline, thread-safe MCP server |
 | 1.6.1 | 2026-01-09 | URL Shortener E2E integration test (11 phases, 56 checks) |
 | 1.6.0 | 2026-01-09 | Added MCP Server for Claude integration (14 tools), structured Pydantic responses |
 | 1.5.1 | 2026-01-09 | Bug fixes for state corruption, config handling, concurrent operations |
