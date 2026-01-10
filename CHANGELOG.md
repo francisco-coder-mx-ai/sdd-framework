@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.7.0] - 2026-01-09
 
 ### Added
+- **Shell Completion** - Tab completion for bash, zsh, and fish via `sdd completion <shell>`
 - **PyPI Package** - Install via `pip install sdd-framework`
 - **GitLab CI Configuration** - Full CI/CD pipeline with coverage reporting
 - **Coverage Reporting** - pytest-cov integration with Cobertura XML output

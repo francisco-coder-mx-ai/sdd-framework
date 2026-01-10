@@ -117,6 +117,31 @@ your-project/
     └── reports/            # Generated reports (HTML graphs, coverage)
 ```
 
+## Shell Completion
+
+Enable tab completion for sdd commands:
+
+**Bash** (add to `~/.bashrc`):
+```bash
+eval "$(sdd completion bash)"
+```
+
+**Zsh** (add to `~/.zshrc`):
+```bash
+eval "$(sdd completion zsh)"
+```
+
+**Fish** (save to `~/.config/fish/completions/sdd.fish`):
+```bash
+sdd completion fish > ~/.config/fish/completions/sdd.fish
+```
+
+Features:
+- Command name completion
+- Option completion for each command
+- File path completion for spec files
+- Spec type completion for `new-spec` (model, api, feature, tasks)
+
 ## Commands Reference
 
 ### Spec Management
@@ -768,7 +793,7 @@ MIT License
 
 | Version | Date | Changes |
 |---------|------|---------|
-| 1.7.0 | 2026-01-09 | Installable package (`pip install git+https://gitlab.com/...`), GitLab CI/CD pipeline, thread-safe MCP server |
+| 1.7.0 | 2026-01-09 | Shell completion (bash/zsh/fish), installable package, GitLab CI/CD pipeline, thread-safe MCP server |
 | 1.6.1 | 2026-01-09 | URL Shortener E2E integration test (11 phases, 56 checks) |
 | 1.6.0 | 2026-01-09 | Added MCP Server for Claude integration (14 tools), structured Pydantic responses |
 | 1.5.1 | 2026-01-09 | Bug fixes for state corruption, config handling, concurrent operations |

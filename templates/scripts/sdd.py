@@ -4990,6 +4990,397 @@ Start with Wave 1. Read each task's prompt file and launch the agents in paralle
 
 
 # =============================================================================
+# SHELL COMPLETION
+# =============================================================================
+
+# All SDD commands with their options
+_SDD_COMMANDS = {
+    "new-spec": {"args": ["type", "name"], "opts": []},
+    "decompose": {"args": ["spec"], "opts": ["--name"]},
+    "auto-execute": {"args": ["spec"], "opts": ["--dry-run", "--force"]},
+    "orchestrate": {"args": ["task_file"], "opts": []},
+    "show-plan": {"args": ["task_file"], "opts": []},
+    "validate-spec": {"args": ["path"], "opts": []},
+    "validate-all": {"args": [], "opts": []},
+    "generate-tests": {"args": ["spec"], "opts": []},
+    "generate-impl": {"args": ["spec"], "opts": []},
+    "validate": {"args": ["spec"], "opts": []},
+    "coverage": {"args": [], "opts": []},
+    "full-check": {"args": [], "opts": []},
+    "logs": {"args": [], "opts": ["--execution-id", "--tail"]},
+    "resume": {"args": [], "opts": ["--execution-id", "--list"]},
+    "report": {"args": [], "opts": ["--execution-id", "--format", "--list", "--latest"]},
+    "init": {"args": [], "opts": ["--force", "--minimal"]},
+    "init-config": {"args": [], "opts": []},
+    "status": {"args": [], "opts": []},
+    "start-execution": {"args": ["spec"], "opts": ["--name"]},
+    "end-execution": {"args": [], "opts": ["--success", "--failed"]},
+    "spec-coverage": {"args": ["spec"], "opts": ["--json"]},
+    "rollback": {"args": [], "opts": ["--wave"]},
+    "lint": {"args": ["spec"], "opts": ["--verbose", "-v", "--json", "--strict"]},
+    "lint-all": {"args": [], "opts": ["--verbose", "-v", "--json", "--min-score"]},
+    "deps": {"args": [], "opts": ["--html", "--json", "--mermaid"]},
+    "impact": {"args": ["spec"], "opts": ["--json"]},
+    "waves": {"args": [], "opts": ["--json"]},
+    "trace": {"args": ["spec"], "opts": ["--json", "--html", "--markdown", "--md", "--verbose", "-v"]},
+    "trace-all": {"args": [], "opts": ["--json", "--html", "--verbose", "-v", "--min-coverage"]},
+    "orphans": {"args": [], "opts": ["--json", "--verbose", "-v", "--fail", "--include-tests"]},
+    "ci-check": {"args": [], "opts": ["--lint-threshold", "--coverage-threshold", "--allow-orphans",
+                                       "--allow-circular", "--json", "--junit", "--strict"]},
+    "ci-setup": {"args": [], "opts": ["--platform", "--pre-commit", "--force"]},
+    "watch": {"args": [], "opts": ["--no-lint", "--no-deps", "--no-trace", "--lint-only",
+                                    "--deps-only", "--trace-only", "--open", "--debounce",
+                                    "--poll", "--no-clear"]},
+    "completion": {"args": ["shell"], "opts": []},
+}
+
+_SDD_SPEC_TYPES = ["model", "api", "feature", "tasks"]
+
+
+def _generate_bash_completion() -> str:
+    """Generate bash completion script."""
+    commands = " ".join(_SDD_COMMANDS.keys())
+    spec_types = " ".join(_SDD_SPEC_TYPES)
+
+    # Build command-specific completions
+    cmd_cases = []
+    for cmd, info in _SDD_COMMANDS.items():
+        opts = " ".join(info["opts"]) if info["opts"] else ""
+        if opts:
+            cmd_cases.append(f'        {cmd})\n            COMPREPLY=($(compgen -W "{opts}" -- "$cur"))\n            ;;')
+
+    cmd_cases_str = "\n".join(cmd_cases)
+
+    return f'''# Bash completion for sdd
+# Add to ~/.bashrc: eval "$(sdd completion bash)"
+
+_sdd_completion() {{
+    local cur prev words cword
+    _init_completion || return
+
+    local commands="{commands}"
+    local spec_types="{spec_types}"
+
+    # Handle completion based on position
+    case ${{cword}} in
+        1)
+            # Complete commands
+            COMPREPLY=($(compgen -W "$commands --help --ci --no-color --quiet" -- "$cur"))
+            ;;
+        2)
+            # Complete based on command
+            case "${{words[1]}}" in
+                new-spec)
+                    COMPREPLY=($(compgen -W "$spec_types" -- "$cur"))
+                    ;;
+                completion)
+                    COMPREPLY=($(compgen -W "bash zsh fish" -- "$cur"))
+                    ;;
+                decompose|auto-execute|generate-tests|generate-impl|validate|impact|trace|lint|start-execution|spec-coverage)
+                    # Complete spec files
+                    COMPREPLY=($(compgen -f -X '!*.md' -- "$cur"))
+                    COMPREPLY+=($(compgen -d -- "$cur"))
+                    ;;
+                orchestrate|show-plan)
+                    # Complete task files
+                    COMPREPLY=($(compgen -f -X '!*.tasks.md' -- "$cur"))
+                    COMPREPLY+=($(compgen -d -- "$cur"))
+                    ;;
+                validate-spec)
+                    COMPREPLY=($(compgen -f -X '!*.md' -- "$cur"))
+                    COMPREPLY+=($(compgen -d -- "$cur"))
+                    ;;
+{cmd_cases_str}
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            ;;
+        *)
+            # Complete options for commands
+            case "${{words[1]}}" in
+{cmd_cases_str}
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            ;;
+    esac
+}}
+
+complete -F _sdd_completion sdd
+'''
+
+
+def _generate_zsh_completion() -> str:
+    """Generate zsh completion script."""
+    commands = list(_SDD_COMMANDS.keys())
+    spec_types = " ".join(_SDD_SPEC_TYPES)
+
+    # Build command descriptions for zsh
+    cmd_list = []
+    cmd_descriptions = {
+        "new-spec": "Create new spec from template",
+        "decompose": "Auto-decompose a spec into tasks",
+        "auto-execute": "Decompose and execute in parallel",
+        "orchestrate": "Generate parallel execution plan",
+        "show-plan": "Display execution plan",
+        "validate-spec": "Validate a spec file",
+        "validate-all": "Validate all specs",
+        "generate-tests": "Generate tests from spec",
+        "generate-impl": "Generate implementation from spec",
+        "validate": "Validate implementation against spec",
+        "coverage": "Show spec coverage report",
+        "full-check": "Run full project validation",
+        "logs": "View execution logs",
+        "resume": "Resume a paused execution",
+        "report": "Generate or view reports",
+        "init": "Initialize SDD in current directory",
+        "init-config": "Create sdd.config.json",
+        "status": "Show SDD project status",
+        "start-execution": "Start tracking execution",
+        "end-execution": "End execution session",
+        "spec-coverage": "Analyze requirement coverage",
+        "rollback": "Rollback failed wave changes",
+        "lint": "Lint spec files",
+        "lint-all": "Lint all specs",
+        "deps": "Show dependency graph",
+        "impact": "Analyze change impact",
+        "waves": "Show execution order",
+        "trace": "Trace requirements",
+        "trace-all": "Trace all requirements",
+        "orphans": "Find untraced code",
+        "ci-check": "Run CI/CD checks",
+        "ci-setup": "Set up CI/CD integration",
+        "watch": "Watch specs for changes",
+        "completion": "Generate shell completion",
+    }
+
+    for cmd in commands:
+        desc = cmd_descriptions.get(cmd, cmd)
+        cmd_list.append(f"'{cmd}:{desc}'")
+
+    cmd_list_str = "\n            ".join(cmd_list)
+
+    return f'''#compdef sdd
+# Zsh completion for sdd
+# Add to ~/.zshrc: eval "$(sdd completion zsh)"
+
+_sdd() {{
+    local -a commands
+    commands=(
+            {cmd_list_str}
+    )
+
+    local -a spec_types
+    spec_types=({spec_types})
+
+    _arguments -C \\
+        '--help[Show help message]' \\
+        '--ci[Enable CI mode]' \\
+        '--no-color[Disable colored output]' \\
+        '--quiet[Suppress non-essential output]' \\
+        '1:command:->command' \\
+        '*::args:->args'
+
+    case $state in
+        command)
+            _describe 'command' commands
+            ;;
+        args)
+            case $words[1] in
+                new-spec)
+                    _arguments '1:type:(model api feature tasks)' '2:name:'
+                    ;;
+                completion)
+                    _arguments '1:shell:(bash zsh fish)'
+                    ;;
+                decompose|auto-execute|generate-tests|generate-impl|validate|impact|trace|lint|start-execution|spec-coverage|validate-spec)
+                    _files -g '*.md'
+                    ;;
+                orchestrate|show-plan)
+                    _files -g '*.tasks.md'
+                    ;;
+                lint-all)
+                    _arguments \\
+                        '--verbose[Show all issues]' \\
+                        '--json[Output as JSON]' \\
+                        '--min-score[Minimum passing score]:score:'
+                    ;;
+                deps)
+                    _arguments \\
+                        '--html[Generate HTML visualization]' \\
+                        '--json[Output as JSON]' \\
+                        '--mermaid[Output Mermaid diagram]'
+                    ;;
+                ci-check)
+                    _arguments \\
+                        '--lint-threshold[Minimum lint score]:threshold:' \\
+                        '--coverage-threshold[Minimum coverage]:threshold:' \\
+                        '--allow-orphans[Allow orphan code]' \\
+                        '--allow-circular[Allow circular deps]' \\
+                        '--json[Output as JSON]' \\
+                        '--junit[Output JUnit XML]' \\
+                        '--strict[Strict mode]'
+                    ;;
+                watch)
+                    _arguments \\
+                        '--no-lint[Skip lint checks]' \\
+                        '--no-deps[Skip dependency checks]' \\
+                        '--no-trace[Skip traceability checks]' \\
+                        '--lint-only[Only run lint]' \\
+                        '--deps-only[Only run deps]' \\
+                        '--trace-only[Only run trace]' \\
+                        '--open[Auto-open reports]' \\
+                        '--debounce[Debounce time]:ms:' \\
+                        '--poll[Use polling]' \\
+                        '--no-clear[Do not clear screen]'
+                    ;;
+            esac
+            ;;
+    esac
+}}
+
+_sdd "$@"
+'''
+
+
+def _generate_fish_completion() -> str:
+    """Generate fish completion script."""
+    commands = list(_SDD_COMMANDS.keys())
+
+    # Build command completions
+    cmd_completions = []
+    cmd_descriptions = {
+        "new-spec": "Create new spec from template",
+        "decompose": "Auto-decompose a spec into tasks",
+        "auto-execute": "Decompose and execute in parallel",
+        "orchestrate": "Generate parallel execution plan",
+        "show-plan": "Display execution plan",
+        "validate-spec": "Validate a spec file",
+        "validate-all": "Validate all specs",
+        "generate-tests": "Generate tests from spec",
+        "generate-impl": "Generate implementation from spec",
+        "validate": "Validate implementation against spec",
+        "coverage": "Show spec coverage report",
+        "full-check": "Run full project validation",
+        "logs": "View execution logs",
+        "resume": "Resume a paused execution",
+        "report": "Generate or view reports",
+        "init": "Initialize SDD in current directory",
+        "init-config": "Create sdd.config.json",
+        "status": "Show SDD project status",
+        "start-execution": "Start tracking execution",
+        "end-execution": "End execution session",
+        "spec-coverage": "Analyze requirement coverage",
+        "rollback": "Rollback failed wave changes",
+        "lint": "Lint spec files",
+        "lint-all": "Lint all specs",
+        "deps": "Show dependency graph",
+        "impact": "Analyze change impact",
+        "waves": "Show execution order",
+        "trace": "Trace requirements",
+        "trace-all": "Trace all requirements",
+        "orphans": "Find untraced code",
+        "ci-check": "Run CI/CD checks",
+        "ci-setup": "Set up CI/CD integration",
+        "watch": "Watch specs for changes",
+        "completion": "Generate shell completion",
+    }
+
+    for cmd in commands:
+        desc = cmd_descriptions.get(cmd, cmd)
+        cmd_completions.append(
+            f"complete -c sdd -n '__fish_use_subcommand' -a '{cmd}' -d '{desc}'"
+        )
+
+    cmd_completions_str = "\n".join(cmd_completions)
+
+    return f'''# Fish completion for sdd
+# Add to ~/.config/fish/completions/sdd.fish
+
+# Disable file completion by default
+complete -c sdd -f
+
+# Global options
+complete -c sdd -l help -d 'Show help message'
+complete -c sdd -l ci -d 'Enable CI mode'
+complete -c sdd -l no-color -d 'Disable colored output'
+complete -c sdd -s q -l quiet -d 'Suppress non-essential output'
+
+# Commands
+{cmd_completions_str}
+
+# new-spec subcommand
+complete -c sdd -n '__fish_seen_subcommand_from new-spec' -a 'model api feature tasks' -d 'Spec type'
+
+# completion subcommand
+complete -c sdd -n '__fish_seen_subcommand_from completion' -a 'bash zsh fish' -d 'Shell type'
+
+# Commands that take spec files
+complete -c sdd -n '__fish_seen_subcommand_from decompose auto-execute generate-tests generate-impl validate impact trace lint start-execution spec-coverage validate-spec' -F -d 'Spec file'
+
+# lint-all options
+complete -c sdd -n '__fish_seen_subcommand_from lint-all' -s v -l verbose -d 'Show all issues'
+complete -c sdd -n '__fish_seen_subcommand_from lint-all' -l json -d 'Output as JSON'
+complete -c sdd -n '__fish_seen_subcommand_from lint-all' -l min-score -d 'Minimum passing score'
+
+# deps options
+complete -c sdd -n '__fish_seen_subcommand_from deps' -l html -d 'Generate HTML visualization'
+complete -c sdd -n '__fish_seen_subcommand_from deps' -l json -d 'Output as JSON'
+complete -c sdd -n '__fish_seen_subcommand_from deps' -l mermaid -d 'Output Mermaid diagram'
+
+# ci-check options
+complete -c sdd -n '__fish_seen_subcommand_from ci-check' -l lint-threshold -d 'Minimum lint score'
+complete -c sdd -n '__fish_seen_subcommand_from ci-check' -l coverage-threshold -d 'Minimum coverage'
+complete -c sdd -n '__fish_seen_subcommand_from ci-check' -l allow-orphans -d 'Allow orphan code'
+complete -c sdd -n '__fish_seen_subcommand_from ci-check' -l allow-circular -d 'Allow circular deps'
+complete -c sdd -n '__fish_seen_subcommand_from ci-check' -l json -d 'Output as JSON'
+complete -c sdd -n '__fish_seen_subcommand_from ci-check' -l junit -d 'Output JUnit XML'
+complete -c sdd -n '__fish_seen_subcommand_from ci-check' -l strict -d 'Strict mode'
+
+# watch options
+complete -c sdd -n '__fish_seen_subcommand_from watch' -l no-lint -d 'Skip lint checks'
+complete -c sdd -n '__fish_seen_subcommand_from watch' -l no-deps -d 'Skip dependency checks'
+complete -c sdd -n '__fish_seen_subcommand_from watch' -l no-trace -d 'Skip traceability checks'
+complete -c sdd -n '__fish_seen_subcommand_from watch' -l lint-only -d 'Only run lint'
+complete -c sdd -n '__fish_seen_subcommand_from watch' -l deps-only -d 'Only run deps'
+complete -c sdd -n '__fish_seen_subcommand_from watch' -l trace-only -d 'Only run trace'
+complete -c sdd -n '__fish_seen_subcommand_from watch' -l open -d 'Auto-open reports'
+complete -c sdd -n '__fish_seen_subcommand_from watch' -l debounce -d 'Debounce time in ms'
+complete -c sdd -n '__fish_seen_subcommand_from watch' -l poll -d 'Use polling'
+complete -c sdd -n '__fish_seen_subcommand_from watch' -l no-clear -d 'Do not clear screen'
+
+# trace options
+complete -c sdd -n '__fish_seen_subcommand_from trace trace-all' -l json -d 'Output as JSON'
+complete -c sdd -n '__fish_seen_subcommand_from trace trace-all' -l html -d 'Generate HTML report'
+complete -c sdd -n '__fish_seen_subcommand_from trace trace-all' -s v -l verbose -d 'Show details'
+'''
+
+
+def generate_completion(shell: str) -> str:
+    """
+    Generate shell completion script for the specified shell.
+
+    Args:
+        shell: One of 'bash', 'zsh', or 'fish'
+
+    Returns:
+        Shell completion script as a string
+    """
+    generators = {
+        "bash": _generate_bash_completion,
+        "zsh": _generate_zsh_completion,
+        "fish": _generate_fish_completion,
+    }
+
+    if shell not in generators:
+        raise ValueError(f"Unknown shell: {shell}. Supported: bash, zsh, fish")
+
+    return generators[shell]()
+
+
+# =============================================================================
 # CLI
 # =============================================================================
 
@@ -5203,10 +5594,21 @@ def main():
     watch_parser.add_argument("--no-clear", action="store_true",
                               help="Don't clear screen on changes")
 
+    # Shell completion
+    completion_parser = subparsers.add_parser("completion",
+                                              help="Generate shell completion scripts")
+    completion_parser.add_argument("shell", choices=["bash", "zsh", "fish"],
+                                   help="Shell type to generate completion for")
+
     args = parser.parse_args()
 
     if not args.command:
         parser.print_help()
+        return
+
+    # Handle completion command early (doesn't need CI config or SDDFramework)
+    if args.command == "completion":
+        print(generate_completion(args.shell))
         return
 
     # Initialize CI configuration

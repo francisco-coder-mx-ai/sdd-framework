@@ -652,6 +652,95 @@ Test model spec.
             assert "SDD Framework" in result.stdout
         run_test(result, "CLI: --help command", test_help)
 
+        # Test completion command - bash
+        def test_completion_bash():
+            result = run_sdd("completion", "bash")
+            assert result.returncode == 0, f"completion bash failed: {result.stderr}"
+            assert "_sdd_completion" in result.stdout, "bash completion function not found"
+            assert "complete -F _sdd_completion sdd" in result.stdout
+        run_test(result, "CLI: completion bash", test_completion_bash)
+
+        # Test completion command - zsh
+        def test_completion_zsh():
+            result = run_sdd("completion", "zsh")
+            assert result.returncode == 0, f"completion zsh failed: {result.stderr}"
+            assert "#compdef sdd" in result.stdout, "zsh compdef header not found"
+            assert "_sdd()" in result.stdout
+        run_test(result, "CLI: completion zsh", test_completion_zsh)
+
+        # Test completion command - fish
+        def test_completion_fish():
+            result = run_sdd("completion", "fish")
+            assert result.returncode == 0, f"completion fish failed: {result.stderr}"
+            assert "complete -c sdd" in result.stdout, "fish complete not found"
+            assert "__fish_use_subcommand" in result.stdout
+        run_test(result, "CLI: completion fish", test_completion_fish)
+
+
+# =============================================================================
+# SHELL COMPLETION TESTS
+# =============================================================================
+
+def test_shell_completion(result: TestResult):
+    """Test shell completion generation in detail."""
+    print("\n--- Shell Completion Tests ---")
+
+    from sdd import generate_completion, _SDD_COMMANDS, _SDD_SPEC_TYPES
+
+    # Test generate_completion function
+    def test_generate_bash():
+        script = generate_completion("bash")
+        assert "# Bash completion for sdd" in script
+        assert "_sdd_completion()" in script
+        # Check all commands are present
+        for cmd in _SDD_COMMANDS.keys():
+            assert cmd in script, f"Command {cmd} missing from bash completion"
+    run_test(result, "generate_completion(bash) includes all commands", test_generate_bash)
+
+    def test_generate_zsh():
+        script = generate_completion("zsh")
+        assert "#compdef sdd" in script
+        assert "_sdd()" in script
+        # Check all commands are present
+        for cmd in _SDD_COMMANDS.keys():
+            assert cmd in script, f"Command {cmd} missing from zsh completion"
+    run_test(result, "generate_completion(zsh) includes all commands", test_generate_zsh)
+
+    def test_generate_fish():
+        script = generate_completion("fish")
+        assert "# Fish completion for sdd" in script
+        # Check all commands are present
+        for cmd in _SDD_COMMANDS.keys():
+            assert cmd in script, f"Command {cmd} missing from fish completion"
+    run_test(result, "generate_completion(fish) includes all commands", test_generate_fish)
+
+    # Test that spec types are included
+    def test_spec_types_in_completions():
+        for shell in ["bash", "zsh", "fish"]:
+            script = generate_completion(shell)
+            for spec_type in _SDD_SPEC_TYPES:
+                assert spec_type in script, f"Spec type {spec_type} missing from {shell} completion"
+    run_test(result, "All spec types included in completions", test_spec_types_in_completions)
+
+    # Test invalid shell
+    def test_invalid_shell():
+        try:
+            generate_completion("powershell")
+            assert False, "Should have raised ValueError"
+        except ValueError as e:
+            assert "Unknown shell" in str(e)
+    run_test(result, "generate_completion rejects invalid shell", test_invalid_shell)
+
+    # Test command structure
+    def test_commands_structure():
+        assert len(_SDD_COMMANDS) >= 30, f"Expected 30+ commands, got {len(_SDD_COMMANDS)}"
+        # Check some key commands have correct structure
+        assert "lint" in _SDD_COMMANDS
+        assert "--json" in _SDD_COMMANDS["lint"]["opts"]
+        assert "completion" in _SDD_COMMANDS
+        assert _SDD_COMMANDS["completion"]["args"] == ["shell"]
+    run_test(result, "_SDD_COMMANDS has correct structure", test_commands_structure)
+
 
 # =============================================================================
 # INTEGRATION TESTS
@@ -853,6 +942,7 @@ def main():
     test_sdd_framework(result)
     test_init_command(result)
     test_cli_commands(result)
+    test_shell_completion(result)
     test_integration(result)
 
     # Print summary
